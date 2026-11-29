@@ -58,3 +58,8 @@ class KiranaQuantityTests(unittest.TestCase):
                 pipeline.execute_decision(decision, clause, [name], {name: unit})
                 write.assert_not_called()
                 self.assertEqual(decision.intent, "INCOMPLETE_INPUT")
+
+    def test_salt_default_unit_is_packets(self):
+        seed_salt = next(row for row in database.SEED_INVENTORY if row[0] == "salt")
+        self.assertEqual(seed_salt[2], "packets")
+        self.assertEqual(pipeline.ITEM_DEFAULT_UNITS.get("salt"), "packets")

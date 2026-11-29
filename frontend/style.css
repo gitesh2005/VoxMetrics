@@ -390,6 +390,27 @@ body {
 .table-wrap { overflow-x: auto; }
 
 .khata-table { min-width: 570px; }
+.khata-action-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.btn-remove-customer {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #dc2626;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn-remove-customer:hover,
+.btn-remove-customer:focus-visible {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
 .whatsapp-reminder {
   display: inline-block;
   padding: .45rem .8rem;
@@ -810,6 +831,7 @@ body {
 
 /* ── Customer note ───────────────────────────── */
 .customer-note { display: block; font-weight: 400; color: #475569; white-space: pre-line; overflow-wrap: anywhere; }
+.customer-phone { display: block; font-weight: 500; color: #0284c7; font-size: 0.76rem; margin-top: 0.15rem; }
 .activity-badge { padding: .2rem .5rem; border-radius: .4rem; color: #244969; background: #edf4fa; font-size: .72rem; }
 
 .inv-table {

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .database import (
     IncompleteNewItem, InventoryWrite, ProductChange, UnknownInventoryItem,
-    customer_details, execute_analytics_query, get_existing_items, get_khata_ledger, log_khata_query, read_inventory,
+    customer_details, execute_analytics_query, get_customer, get_existing_items, get_khata_ledger, log_khata_query, read_inventory,
     update_inventory_batch, update_khata,
 )
 
@@ -71,6 +71,7 @@ class KhataEntry(BaseModel):
     customer_name: Optional[str] = None
     source_name: Optional[str] = None
     last4_digits: Optional[str] = None
+    phone_number: Optional[str] = None
     amount: Optional[float] = None
     amount_words: Optional[str] = None
     last4_words: Optional[str] = None
@@ -85,6 +86,16 @@ class KhataEntry(BaseModel):
     def identifier_string(cls, value):
         return value if isinstance(value, str) else None
 
+    @field_validator("phone_number", mode="before")
+    @classmethod
+    def phone_string(cls, value):
+        if value is None:
+            return None
+        s = re.sub(r"\D", "", str(value).strip())
+        if len(s) == 12 and s.startswith("91"):
+            s = s[2:]
+        return s if s else None
+
 
 class Decision(BaseModel):
     detected_lang: str = "hi"
@@ -92,6 +103,7 @@ class Decision(BaseModel):
     khata: Optional[KhataEntry] = None
     customer_name: Optional[str] = None
     last4_digits: Optional[str] = None
+    phone_number: Optional[str] = None
     details: Optional[str] = None
     source_name: Optional[str] = None
     last4_words: Optional[str] = None
@@ -99,6 +111,16 @@ class Decision(BaseModel):
     metric: Optional[str] = None
     sql_query: str = ""
     reply_local: str = ""
+
+    @field_validator("phone_number", mode="before")
+    @classmethod
+    def normalize_phone(cls, value):
+        if value is None:
+            return None
+        s = re.sub(r"\D", "", str(value).strip())
+        if len(s) == 12 and s.startswith("91"):
+            s = s[2:]
+        return s if s else None
 
     @field_validator("detected_lang", mode="before")
     @classmethod
@@ -110,6 +132,19 @@ class Decision(BaseModel):
 
 
 ITEM_ALIASES = {
+    "चीनी": "sugar", "चीनि": "sugar", "शक्कर": "sugar",
+    "दही": "curd", "दहि": "curd", "मट्ठा": "curd",
+    "दूध": "milk", "दूद": "milk",
+    "चावल": "rice", "भात": "rice",
+    "चाय": "tea", "चाय पत्ती": "tea", "चायपत्ती": "tea",
+    "दाल": "lentils",
+    "तेल": "oil",
+    "नमक": "salt",
+    "आटा": "flour",
+    "हल्दी": "turmeric",
+    "मिर्च": "chilli",
+    "गुड": "gud", "गुड़": "gud", "गुड़": "gud", "gud": "gud", "gur": "gud",
+    "jaggery": "gud", "jaggery (gud)": "gud",
     "ಸಕ್ಕರೆ": "sugar", "sakkare": "sugar", "ಮೊಸರು": "curd", "mosaru": "curd",
     "ಹಾಲು": "milk", "haalu": "milk", "ಅಕ್ಕಿ": "rice", "akki": "rice",
     "ಎಣ್ಣೆ": "oil", "enne": "oil", "ಉಪ್ಪು": "salt", "ಬೇಳೆ": "lentils",
@@ -133,8 +168,8 @@ ITEM_ALIASES = {
 
 ACTION_VERBS = {
     "hi": {
-        "ADD": "add karo|daal do|badha do|aaya hai|stock mein jodo|jama karo|जोड़ो|जोड़ें|डाल दो|बढ़ा दो|आया है",
-        "SELL": "bik gaya|bik gayi|bik gaye|becha|kam karo|nikal gaya|grahak ko diya|बिक गया|बिक गई|बेचा|कम करो|ग्राहक को दिया",
+        "ADD": "add karo|daal do|badha do|aaya hai|aayi hai|aa gaye|stock mein jodo|jama karo|जोड़ो|जोड़ें|डाल दो|बढ़ा दो|आया है|आई है|आ गए|आ गया|आ गई",
+        "SELL": "bik gaya|bik gayi|bik gaye|becha|bech diya|kam karo|nikal gaya|grahak ko diya|big gaya|big gayi|big gaye|बिक गया|बिक गई|बिक गए|बिग गया|बिग गई|बिग गए|बेचा|बेच दिया|कम करो|ग्राहक को दिया",
     },
     "kn": {
         "ADD": "ಸೇರಿಸಿ|serisi|ಹಾಕಿ|haaki|ಸೇರಿಸು|serisu|ಬಂದಿದೆ|bandide",
@@ -192,7 +227,20 @@ _MEASURES = {
     **dict.fromkeys("kg kilo kilos किलो".split(), (1, "kg")),
     **dict.fromkeys("l liter liters litre litres लीटर".split(), (1, "L")),
 }
-_SACK_ITEMS = {"rice", "sugar", "lentils", "flour", "salt"}
+_SACK_ITEMS = {"rice", "sugar", "lentils", "flour", "salt", "gud", "jaggery"}
+ITEM_DEFAULT_UNITS = {
+    "salt": "packets",
+    "curd": "packets",
+    "tea": "packets",
+    "milk": "L",
+    "oil": "L",
+    "rice": "kg",
+    "sugar": "kg",
+    "lentils": "kg",
+    "flour": "kg",
+    "gud": "kg",
+    "jaggery": "kg",
+}
 _MEASURE_PATTERN = "|".join(sorted(_MEASURES, key=len, reverse=True))
 _QUANTITY_PHRASE = re.compile(
     r"(?<![\w.,+-])(?:(?P<count>[+-]?(?:\d+(?:,\d{2,3})*(?:\.\d+)?|\.\d+)|"
@@ -200,6 +248,115 @@ _QUANTITY_PHRASE = re.compile(
     + r")(?:\s+(?:a\s+)?(?P<fraction_unit>" + _MEASURE_PATTERN + r"))?|(?P<measure>"
     + _MEASURE_PATTERN + r"))(?!\w)", re.I,
 )
+
+
+def normalize_hindi_phonetics(text: str) -> str:
+    """Normalize common Whisper Hindi phonetic misrecognitions before LLM parsing and validation."""
+    if not text:
+        return ""
+    replacements = [
+        (r"(?<!\w)बिग\s*(?:गई|गयी)(?!\w)", "बिक गई"),
+        (r"(?<!\w)बिग\s*गया(?!\w)", "बिक गया"),
+        (r"(?<!\w)बिग\s*(?:गए|गये)(?!\w)", "बिक गए"),
+        (r"(?<!\w)दूद(?!\w)", "दूध"),
+        (r"(?<!\w)चीनि(?!\w)", "चीनी"),
+    ]
+    normalized = text
+    for pattern, repl in replacements:
+        normalized = re.sub(pattern, repl, normalized)
+    return normalized
+
+
+def normalize_hindi_numbers(text: str) -> str:
+    """Normalize Hindi and Hinglish number words to digits and Devanagari units to standard forms."""
+    if not text:
+        return ""
+
+    # 1. Compound number phrases (fractions and multipliers with सौ / हज़ार)
+    compounds = [
+        # Fractions with सौ
+        (r"(?<!\w)(?:डेढ़|dedh)\s*(?:सौ|sau)(?!\w)", "150"),
+        (r"(?<!\w)(?:ढाई|dhai)\s*(?:सौ|sau)(?!\w)", "250"),
+        (r"(?<!\w)(?:सवा|sawa)\s*(?:सौ|sau)(?!\w)", "125"),
+        # Multipliers with सौ / sau
+        (r"(?<!\w)(?:नौ|nau)\s*(?:सौ|sau)(?!\w)", "900"),
+        (r"(?<!\w)(?:आठ|aath)\s*(?:सौ|sau)(?!\w)", "800"),
+        (r"(?<!\w)(?:सात|saat)\s*(?:सौ|sau)(?!\w)", "700"),
+        (r"(?<!\w)(?:छह|छे|chhe)\s*(?:सौ|sau)(?!\w)", "600"),
+        (r"(?<!\w)(?:पांच|पाँच|paanch|panch)\s*(?:सौ|sau)(?!\w)", "500"),
+        (r"(?<!\w)(?:चार|char)\s*(?:सौ|sau)(?!\w)", "400"),
+        (r"(?<!\w)(?:तीन|teen)\s*(?:सौ|sau)(?!\w)", "300"),
+        (r"(?<!\w)(?:दो|do)\s*(?:सौ|sau)(?!\w)", "200"),
+        (r"(?<!\w)(?:एक|ek)\s*(?:सौ|sau)(?!\w)", "100"),
+        # Fractions with हज़ार / हजार
+        (r"(?<!\w)(?:डेढ़|dedh)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "1500"),
+        (r"(?<!\w)(?:ढाई|dhai)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "2500"),
+        # Multipliers with हज़ार / हजार
+        (r"(?<!\w)(?:नौ|nau)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "9000"),
+        (r"(?<!\w)(?:आठ|aath)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "8000"),
+        (r"(?<!\w)(?:सात|saat)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "7000"),
+        (r"(?<!\w)(?:छह|छे|chhe)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "6000"),
+        (r"(?<!\w)(?:पांच|पाँच|paanch|panch)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "5000"),
+        (r"(?<!\w)(?:चार|char)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "4000"),
+        (r"(?<!\w)(?:तीन|teen)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "3000"),
+        (r"(?<!\w)(?:दो|do)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "2000"),
+        (r"(?<!\w)(?:एक|ek)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", "1000"),
+        # Numeric digits followed by सौ or हज़ार (e.g. 2 सौ -> 200, 5 हज़ार -> 5000)
+        (r"(?<!\w)(\d+)\s*(?:सौ|sau)(?!\w)", lambda m: str(int(m.group(1)) * 100)),
+        (r"(?<!\w)(\d+)\s*(?:हज़ार|हजार|hazar|hazaar)(?!\w)", lambda m: str(int(m.group(1)) * 1000)),
+    ]
+    res = text
+    for pattern, repl in compounds:
+        res = re.sub(pattern, repl, res, flags=re.IGNORECASE)
+
+    # 2. Protect auxiliary/imperative verbs followed by do/दो (e.g. "kar do", "daal do", "डाल दो", "कर दो")
+    do_verb_pattern = r"(\b(?:kar|daal|badha|de|karna|rakh)\s+|(?:कर|डाल|बढ़ा|बढ़ा|दे|रख)\s+)?(?<!\w)(दो|do)(?!\w)"
+    def _do_repl(m):
+        prefix = m.group(1)
+        if prefix:
+            return m.group(0)
+        return "2"
+    res = re.sub(do_verb_pattern, _do_repl, res, flags=re.IGNORECASE)
+
+    # 3. Standalone number words
+    numbers = [
+        (r"(?<!\w)(?:हज़ार|हजार)(?!\w)", "1000"),
+        (r"(?<!\w)(?:सौ|sau)(?!\w)", "100"),
+        (r"(?<!\w)(?:नब्बे|nabbe)(?!\w)", "90"),
+        (r"(?<!\w)(?:अस्सी|assi)(?!\w)", "80"),
+        (r"(?<!\w)(?:सत्तर|sattar)(?!\w)", "70"),
+        (r"(?<!\w)(?:साठ|saath)(?!\w)", "60"),
+        (r"(?<!\w)(?:पचास|pachaas|pachas)(?!\w)", "50"),
+        (r"(?<!\w)(?:चालीस|chalis|chaalis)(?!\w)", "40"),
+        (r"(?<!\w)(?:तीस|tees)(?!\w)", "30"),
+        (r"(?<!\w)(?:पच्चीस|pachchis|pachis)(?!\w)", "25"),
+        (r"(?<!\w)(?:बीस|bees)(?!\w)", "20"),
+        (r"(?<!\w)(?:पंद्रह|pandrah)(?!\w)", "15"),
+        (r"(?<!\w)(?:दस|das)(?!\w)", "10"),
+        (r"(?<!\w)(?:नौ|nau)(?!\w)", "9"),
+        (r"(?<!\w)(?:आठ|aath)(?!\w)", "8"),
+        (r"(?<!\w)(?:सात|saat)(?!\w)", "7"),
+        (r"(?<!\w)(?:छह|छे|chhe)(?!\w)", "6"),
+        (r"(?<!\w)(?:पांच|पाँच|paanch|panch)(?!\w)", "5"),
+        (r"(?<!\w)(?:चार|char)(?!\w)", "4"),
+        (r"(?<!\w)(?:तीन|teen)(?!\w)", "3"),
+        (r"(?<!\w)(?:एक|ek)(?!\w)", "1"),
+    ]
+    for pattern, repl in numbers:
+        res = re.sub(pattern, repl, res, flags=re.IGNORECASE)
+
+    # 4. Devanagari unit & keyword spellings
+    units = [
+        (r"(?<!\w)(?:किलो|किग्रा)(?!\w)", "kg"),
+        (r"(?<!\w)(?:लीटर|लिटर)(?!\w)", "L"),
+        (r"(?<!\w)(?:पैकेट|पैकेट्स)(?!\w)", "packets"),
+        (r"(?<!\w)(?:पीस|पीसेस)(?!\w)", "pieces"),
+        (r"(?<!\w)(?:रुपये|रुपए|रूपये|रूपए|रुपे|रुपया|रूपया)(?!\w)", "rupees"),
+    ]
+    for pattern, repl in units:
+        res = re.sub(pattern, repl, res, flags=re.IGNORECASE)
+
+    return res
 
 
 def normalize_kirana_quantity(raw_text, item_name, quantity, *, base_unit=None):
@@ -216,7 +373,9 @@ def normalize_kirana_quantity(raw_text, item_name, quantity, *, base_unit=None):
     factor, unit = _MEASURES.get(match["measure"] or match["fraction_unit"], (1, base_unit))
     canonical = ITEM_ALIASES.get(item_name, item_name)
     if not base_unit:
-        if canonical in _SACK_ITEMS:
+        if canonical in ITEM_DEFAULT_UNITS and unit != "sack":
+            base_unit = ITEM_DEFAULT_UNITS[canonical]
+        elif canonical in _SACK_ITEMS:
             base_unit = "kg"
         elif canonical in {"oil", "milk"}:
             base_unit = "L"
@@ -229,7 +388,10 @@ def normalize_kirana_quantity(raw_text, item_name, quantity, *, base_unit=None):
     elif factor == 10 and not base_unit and canonical not in {"oil", "milk"}:
         return None
     if unit and base_unit and unit != base_unit:
-        return None
+        if canonical == "curd" and {unit, base_unit} <= {"kg", "packets"}:
+            pass
+        else:
+            return None
     return float(Decimal(str(number).replace(",", "")) * Decimal(str(_FRACTIONS.get(fraction, 1)))
                  * Decimal(str(factor)))
 
@@ -237,7 +399,19 @@ def normalize_kirana_quantity(raw_text, item_name, quantity, *, base_unit=None):
 def _normalize_stock_item(item, transcript, single_item, inventory_units):
     """Bind one measurement to this item and return the evidence for its confirmation."""
     words = (item.quantity_words or "").strip().casefold()
-    clause = (item.source_clause or (transcript if single_item else words)).casefold()
+    raw_clause = normalize_hindi_numbers(normalize_hindi_phonetics(item.source_clause or "")).strip()
+    if not raw_clause and not single_item:
+        raw_name = (item.item_name or "").casefold()
+        canonical = ITEM_ALIASES.get(raw_name, raw_name)
+        names = [canonical.replace("_", " "), raw_name, item.source_name or ""]
+        names.extend(alias for alias, name in ITEM_ALIASES.items() if name == canonical)
+        def _mentions(text):
+            return any(n and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", text, re.I) for n in names)
+        clauses = [part.strip() for part in re.split(r"[,;।|]|\b(?:and|aur|mattu|ಮತ್ತು)\b|(?:\s|^)(?:और|तथा|एवं)(?:\s|$)", transcript, flags=re.I) if part.strip()]
+        matches = [part for part in clauses if _mentions(part)]
+        if len(matches) == 1:
+            raw_clause = matches[0]
+    clause = (raw_clause or (transcript if single_item else words)).casefold()
     if not clause or clause not in transcript.casefold():
         return ""
     matches = [m for m in _QUANTITY_PHRASE.finditer(clause) if m["count"] or m["fraction"]]
@@ -257,7 +431,9 @@ def _normalize_stock_item(item, transcript, single_item, inventory_units):
     factor, unit = _MEASURES.get(match["measure"] or match["fraction_unit"], (1, None))
     base_unit = inventory_units.get(raw_name) or inventory_units.get(name) or item.unit
     if not base_unit:
-        if name in _SACK_ITEMS:
+        if name in ITEM_DEFAULT_UNITS:
+            base_unit = ITEM_DEFAULT_UNITS[name]
+        elif name in _SACK_ITEMS:
             base_unit = "kg"
         elif name in {"milk", "oil"}:
             base_unit = "L"
@@ -284,11 +460,12 @@ Analyze the user transcript and return ONLY a single JSON object with these exac
   "detected_lang": <two-letter language routing code>,
   "intent": "INVENTORY_UPDATE" | "ANALYTICS_QUERY" | "KHATA_UPDATE" | "KHATA_QUERY" | "CUSTOMER_SAVE" | "CUSTOMER_LOOKUP" | "INCOMPLETE_INPUT" | "NOISE_ERROR",
   "khata": {"mode": "UDHAAR" | "JAMA", "customer_name": <account name>, "source_name": <verbatim name>, "last4_digits": <4-digit string>, "amount": <rupees>, "amount_words": <verbatim number words if spoken>, "last4_words": <verbatim digit words if spoken>} | null,
-  "details": <verbatim note to save, or null>,
+  "details": <verbatim note or address to save, or null>,
   "source_name": <verbatim name for customer details or null>,
   "last4_words": <verbatim spoken digits or null>,
   "customer_name": <customer name for customer details or ledger query, or null>,
-  "last4_digits": <four-digit string for customer details, optional filter for KHATA_QUERY, or null>,
+  "last4_digits": <four-digit string for customer lookup/update, or null>,
+  "phone_number": <10-digit mobile number string for customer creation, or null>,
   "items": [{"action": "ADD" | "SELL" | "UPDATE_PRICE" | "CREATE_ITEM", "item_name": <canonical product name or null>, "quantity": <stock amount or null>, "new_price": <explicit updated price or null>, "unit": "kg" | "L" | "packets" | "pieces" | null, "price_per_unit": <explicit selling price for creation or null>, "source_name": <verbatim product words>, "action_words": <verbatim affirmative action phrase or null>, "source_clause": <verbatim clause governing this item or null>, "quantity_words": <verbatim spoken quantity words or null>, "price_words": <verbatim spoken price words or null>}],
   "metric": "lowest_stock" | "highest_price" | "lowest_price" | "highest_profit" | "top_selling" | "all_inventory" | null,
   "sql_query": "<SQL string or empty>",
@@ -296,47 +473,51 @@ Analyze the user transcript and return ONLY a single JSON object with these exac
 }
 
 Strict Rules:
-0. CUSTOMER_SAVE appends delivery, address or personal notes. CUSTOMER_LOOKUP reads those
-   notes and the outstanding balance. Use top-level customer_name (common Latin spelling),
-   last4_digits (four-digit string including leading zeros), source_name and last4_words.
-   Require BOTH name and digits even for lookup. Copy only the actual note from the transcript
-   into details for a save. "Naya customer Rahul 7890 add karo, Gali number 4 mein rehta hai"
-   saves "Gali number 4 mein rehta hai". "Rahul 7890 ki detail nikalo" is a lookup.
-   Missing details or identifiers require clarification; never infer digits from the address.
+0. CUSTOMER_SAVE onboards/creates a new customer or saves delivery/address notes. Extract customer_name (str),
+   phone_number (str, full 10 digits if spoken/typed), and details (str, optional notes/address).
+   If phone_number is present, set last4_digits to its last 4 digits.
+   CUSTOMER_LOOKUP reads saved notes and pending balance, requiring ONLY customer_name and last4_digits (4 digits).
+   KHATA_UPDATE records credit (UDHAAR) or payment (JAMA) for a customer. For an existing customer, require ONLY
+   customer_name + last4_digits (4 digits) and a positive rupee amount. For brand-new customers, a full 10-digit
+   mobile number is required.
+   Use top-level customer_name (common Latin spelling), last4_digits (four-digit string including leading zeros),
+   phone_number (full 10-digit string if spoken/typed), source_name and last4_words.
    A customer taking goods on credit increases their outstanding balance (KHATA_UPDATE,
    UDHAAR). A payment against that balance decreases it (JAMA). Interpret these meanings
    in any supported dialect. Copy the name verbatim into source_name. For customer_name
    use the same name in common Latin spelling for both updates and queries (रमेश → Ramesh).
    Never substitute another person. Keep a Latin-script name as spoken.
-   Require an explicit customer name, last four phone digits (preserve leading zeros),
-   and separate positive rupee amount. Never infer one from another or from prior data.
    For missing details, mixed ledger and inventory writes, negations or hypotheticals,
    ask for clarification without writing. Balance questions are read-only KHATA_QUERY;
    place any requested filters at the top level. For ledger intents use empty items and SQL.
 1. Canonical Item Names (map regional terms):
+   For ALL inventory actions (`ADD`, `SELL`, `CREATE_ITEM`, `UPDATE_PRICE`), ALWAYS translate any Hindi, Hinglish, or regional Indian grocery name into its standard English grocery name in Title Case (e.g., गुड/गुड़ -> Jaggery, हल्दी -> Turmeric, जीरा -> Cumin, धनिया -> Coriander, बेसन -> Gram Flour, सूजी -> Semolina, पोहा -> Flattened Rice, साबुन -> Soap, मंजन -> Toothpaste), even if the item is not in `existing_items` or `ITEM_ALIASES`.
    Resolve native scripts, romanizations, inflections and dialect synonyms by meaning.
    Examples of canonical grocery names appear below. They are not exhaustive.
-   Match existing_items first. For other new products use the English singular in lowercase,
-   separating words with underscores. Never substitute a similar-sounding existing product.
+   Match existing_items first. Never substitute a similar-sounding existing product.
    Only CREATE_ITEM can introduce a product. Use it for an affirmative request to stock
    a new product with its explicit quantity, unit and selling price per unit. For example,
-   "5 kilo haldi 80 rupaye mein add karo" creates turmeric, 5 kg at 80 per kg.
+   "5 kilo haldi 80 rupaye mein add karo" creates Turmeric, 5 kg at 80 per kg.
    Never infer a unit price from total spend. Copy the creation clause into source_clause.
-   Include source_name with the exact product words from the transcript when translating
+   Always include source_name with the exact product words from the transcript when translating
    a regional product name or converting its plural form to singular.
    Never create from a sale, price change, query, negation or hypothetical.
    For an existing product use ADD for ordinary restocking; if an explicit add also
    specifies its selling price, use CREATE_ITEM to restock and apply that price.
    If a new product lacks quantity or selling price, return INCOMPLETE_INPUT and request both.
+   Recognize Devanagari-transcribed English phrases (such as "एड आइटम इन स्टॉक", "आइटम नेम ...", "क्वांटिटी ...", "सेलिंग प्राइस ...") as CREATE_ITEM commands.
+   Always treat "गुड" / "गुड़" / "गुड़" / "gud" as the grocery item "Gud" (jaggery), NEVER discarding or ignoring it as the English adjective "good".
 
 2. Unit Conversions:
    For ADD, SELL and CREATE_ITEM return quantity and unit in the item's inventory base
    unit. Copy the entire original quantity expression (count AND measure) into
    quantity_words for each item separately. For liquids, a pipa/tin/dabba is 10 L.
-   For rice, sugar, lentils, flour/atta and salt, a katta/bori/bora is 50 kg.
+   For rice, sugar, lentils and flour/atta, a katta/bori/bora is 50 kg.
+   For salt (namak), the default unit is packets (not kg).
    A darjan/dozen is 12 count units. A pao/pav is 0.25 (teen pao = 0.75);
    aadha/half = 0.5, sawa = 1.25, dedh = 1.5 and dhai = 2.5.
    Convert grams to kg and ml to L (500 of either is 0.5 in its base unit).
+   Devanagari number words (e.g. "सौ" = 100, "पचास" = 50, "हज़ार" = 1000) and units ("किलो" = "kg", "लीटर" = "L", "पैकेट" = "packets", "पीस" = "pieces", "रुपे"/"रुपये" = "rupees") must be extracted as numeric values for quantity and selling price.
    Apply each factor once. Keep quantities separate from prices. Ask for clarification
    when the spoken measure cannot be converted to the item's database unit.
 
@@ -346,8 +527,16 @@ Strict Rules:
      Handle comma-separated clauses, conjunctions, shared verbs, and mixed-language names.
      Assign ADD to each item being stocked and SELL to each item being sold or deducted,
      according to the verb governing that item. Preserve repeated items as separate actions.
+     For multi-item commands containing BOTH a SELL clause and an ADD clause (e.g. separated by commas or "और"),
+     assign each item its own clause action rather than treating the whole sentence as a single action.
+     For example: "500 ग्राम चीनी बिग गई, 10 किलो दही आई है और 5 लीटर दूद बिग गया" ->
+     [{"action":"SELL","item_name":"sugar","quantity":0.5,"source_clause":"500 ग्राम चीनी बिग गई"},
+      {"action":"ADD","item_name":"curd","quantity":10,"source_clause":"10 किलो दही आई है"},
+      {"action":"SELL","item_name":"milk","quantity":5,"source_clause":"5 लीटर दूद बिग गया"}].
      For "10 packet dahi add karo aur 2 kilo cheeni bik gayi", return items
      [{"action":"ADD","item_name":"curd","quantity":10},{"action":"SELL","item_name":"sugar","quantity":2}].
+     Explicitly map SELL verbs: "बिक गई", "बिक गया", "बिक गए", "बिग गई", "बिग गया", "बिग गए", "bik gayi", "bik gaya", "बेच दिया", "bech diya", "sell", "sold", "nikal gaya", "kam karo".
+     Explicitly map ADD verbs: "आई है", "आया है", "आ गए", "add karo", "daal do", "badha do", "stock mein jodo", "jama karo".
    - Each item's quantity must come from the transcript. Never use an inventory value, guess 1,
      borrow another item's quantity, or silently omit an incomplete or unknown item.
    - If items is empty or ANY ADD/SELL quantity is missing or <= 0, return INCOMPLETE_INPUT and ask for
@@ -394,6 +583,8 @@ Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu and Urd
 Also handle English, Bhojpuri, Haryanvi, Rajasthani, Hinglish, Tanglish, Kanglish
 and other dialects or mixtures. Classify ADD, SELL, CREATE_ITEM, UPDATE_PRICE and
 ANALYTICS_QUERY by the meaning of each clause, including verbs absent from examples.
+Explicitly map "बिक गई", "बिक गया", "बिक गए", "बिग गई", "बिग गया", "bik gayi", "bik gaya", "बेच दिया" to SELL.
+Explicitly map "आई है", "आया है", "आ गए", "add karo" to ADD.
 Copy the affirmative verb phrase into action_words, never a bare quantity or noun.
 Use the transcript's language, register, mix and script for reply_local even if its
 voice uses a different language. Return its ISO 639-1 code when available
@@ -434,6 +625,7 @@ class ExecutionResult:
 
 
 def _price_stated(item: CommandItem, transcript: str) -> bool:
+    transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
     numbers = re.findall(r"[+-]?(?:\d+(?:,\d{2,3})*(?:\.\d+)?|\.\d+)", transcript.replace("−", "-"))
     if any(Decimal(number.replace(",", "")) == Decimal(str(item.new_price)) for number in numbers):
         return True
@@ -462,11 +654,13 @@ def _cites_action(item: CommandItem, clause: str) -> bool:
 
 def _creation_stated(item: CommandItem, transcript: str, converted_phrase: str = "") -> bool:
     """Check that the request to add and its amounts occur in the cited clause."""
-    clause = (item.source_clause or transcript).strip().casefold()
-    if not clause or clause not in transcript.casefold():
+    norm_transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript)).strip().casefold()
+    raw_clause = item.source_clause or transcript
+    clause = normalize_hindi_numbers(normalize_hindi_phonetics(raw_clause)).strip().casefold()
+    if not clause or clause not in norm_transcript:
         return False
     if not _cites_action(item, clause) and not ADD_VERB.search(clause) and not re.search(r"\b(add|stock|restock|create|register|include|introduce|received|jod\w*|daal\w*|shamil|serkk\w*|cherch\w*|jog|ghala)\b"
-                     r"|जोड़|जोड|डाल|शामिल|ऐड|एड|घाला|சேர்|చేర్చ|జోడించ|যোগ", clause):
+                     r"|जोड़|जोड|डाल|शामिल|ऐड|एड|स्टॉक|stock|घाला|சேர்|చేర్చ|జోడించ|যোগ", clause):
         return False
     raw_name = (item.item_name or "").strip().lower().replace("_", " ")
     canonical = ITEM_ALIASES.get(raw_name, raw_name.replace(" ", "_"))
@@ -475,8 +669,10 @@ def _creation_stated(item: CommandItem, transcript: str, converted_phrase: str =
     if item.source_name:
         names.append(item.source_name.strip().casefold())
     if not any(n and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", clause) for n in names):
-        return False
-    if SELL_VERB.search(clause) or re.search(r"\b(no|not|never|don['’]t|sell|sold|bik|bech\w*|mat|nahi|if|how much|in stock)\b|मत\s|नहीं|बिक|बेच", clause):
+        # Accept any canonical English item_name translated by the LLM without requiring an entry in ITEM_ALIASES
+        if item.action != "CREATE_ITEM" or not item.item_name:
+            return False
+    if SELL_VERB.search(clause) or re.search(r"\b(no|not|never|don['’]t|sell|sold|bik|bech\w*|mat|nahi|if|how much|(?<!add\s)(?<!new\s)in stock)\b|मत\s|नहीं|बिक|बेच", clause):
         return False
     # Consume distinct mentions so one number cannot supply both the price and quantity.
     if converted_phrase:
@@ -503,19 +699,22 @@ def _creation_stated(item: CommandItem, transcript: str, converted_phrase: str =
 
 def _checked_sale(item: CommandItem, transcript: str, single: bool, lang: str) -> Optional[str]:
     """Resolve a proposed sale against the verb governing this product."""
+    transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
     raw_name = (item.item_name or "").casefold()
     canonical = ITEM_ALIASES.get(raw_name, raw_name)
-    names = [canonical.replace("_", " "), item.source_name or ""]
+    names = [canonical.replace("_", " "), raw_name, item.source_name or ""]
     names.extend(alias for alias, name in ITEM_ALIASES.items() if name == canonical)
     def mentions_item(text):
         return any(n and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", text, re.I) for n in names)
 
     clause = transcript if single else item.source_clause
+    if clause:
+        clause = normalize_hindi_numbers(normalize_hindi_phonetics(clause))
     if not clause:
-        clauses = re.split(r"[,;]|\b(?:and|aur|mattu|ಮತ್ತು)\b", transcript, flags=re.I)
+        clauses = [part.strip() for part in re.split(r"[,;।|]|\b(?:and|aur|mattu|ಮತ್ತು)\b|(?:\s|^)(?:और|तथा|एवं)(?:\s|$)", transcript, flags=re.I) if part.strip()]
         matches = [part for part in clauses if mentions_item(part)]
         clause = matches[0] if len(matches) == 1 else ""
-    if not clause or (not single and not mentions_item(clause)):
+    if not clause or (not single and not mentions_item(clause) and not (item.source_clause and item.source_clause.strip().casefold() in transcript.casefold())):
         return None
     if clause.casefold() not in transcript.casefold():
         return None
@@ -554,6 +753,35 @@ _DIGIT_WORDS = {
 }
 
 
+NEW_CUSTOMER_PHONE_PROMPTS = {
+    "hi": "Naye customer ko add karne ke liye unka poora 10-digit mobile number bataiye.",
+    "en": "To add a new customer, please provide their full 10-digit mobile number.",
+    "kn": "ಹೊಸ ಗ್ರಾಹಕರನ್ನು ಸೇರಿಸಲು ಅವರ ಪೂರ್ಣ 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ತಿಳಿಸಿ.",
+    "ta": "Pudhiya vaadikkaiyalaraich serkka avargalin muzhu 10 ilakka mobile ennai sollungal.",
+    "mr": "Navin grahak jodnyasathi tyancha purna 10 anki mobile number sanga.",
+    "bn": "Notun customer jog korte tader puro 10 digit mobile number bolun.",
+    "te": "Kotta customer ni cherchadaniki vari poorthi 10 ankela mobile number cheppandi.",
+}
+
+
+def extract_phone_number(text: str) -> Optional[str]:
+    """Find a 10-digit phone number if spoken or typed in text."""
+    if not text:
+        return None
+    matches = re.findall(r"(?<!\d)(?:(?:\+?91[\s-]?)?([6-9]\d{9})|(\d{10}))(?!\d)", text)
+    for m in matches:
+        phone = m[0] or m[1]
+        if len(phone) == 10:
+            return phone
+    words = text.casefold().split()
+    digit_seq = "".join(_DIGIT_WORDS.get(w, "") for w in words if w in _DIGIT_WORDS)
+    if len(digit_seq) == 10:
+        return digit_seq
+    if len(digit_seq) == 12 and digit_seq.startswith("91"):
+        return digit_seq[2:]
+    return None
+
+
 def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> ExecutionResult:
     def clarify(message):
         decision.intent = "INCOMPLETE_INPUT"
@@ -583,31 +811,82 @@ def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> Executi
         return ExecutionResult(grounded_reply=reply)
 
     entry = decision.khata or KhataEntry()
-    name = (entry.customer_name or "").strip()
-    digits = entry.last4_digits or ""
+    name = (decision.customer_name or entry.customer_name or "").strip()
+    digits = decision.last4_digits or entry.last4_digits or ""
     amount = entry.amount
     details = None
-    is_customer = decision.intent in {"CUSTOMER_SAVE", "CUSTOMER_LOOKUP"}
-    if is_customer:
-        name = (decision.customer_name or "").strip()
-        digits = decision.last4_digits or ""
+    phone = decision.phone_number or entry.phone_number or extract_phone_number(transcript)
+
+    if phone and len(phone) == 10 and phone.isdigit():
+        digits = phone[-4:]
+        decision.phone_number = phone
+        decision.last4_digits = digits
+        if decision.khata:
+            decision.khata.phone_number = phone
+            decision.khata.last4_digits = digits
+    elif digits and len(digits) == 10 and digits.isdigit():
+        phone = digits
+        digits = phone[-4:]
+        decision.phone_number = phone
+        decision.last4_digits = digits
+        if decision.khata:
+            decision.khata.phone_number = phone
+            decision.khata.last4_digits = digits
+
+    existing = get_customer(shop_id, name, digits) if (name and len(digits) == 4) else None
+
+    if decision.intent == "CUSTOMER_LOOKUP":
         if not name or not re.fullmatch("[0-9]{4}", digits):
             return clarify("Please give the customer's name and last four digits.")
-        entry = KhataEntry(source_name=decision.source_name, last4_words=decision.last4_words)
-        if decision.intent == "CUSTOMER_SAVE":
-            details = (decision.details or "").strip()
-            if not details or details.casefold() not in transcript.casefold():
-                return clarify("What customer details should I save?")
-    elif (not name or not re.fullmatch("[0-9]{4}", digits) or entry.mode not in {"UDHAAR", "JAMA"}
+        row = customer_details(shop_id, name, digits, raw_command=transcript)
+        if not row:
+            return ExecutionResult(grounded_reply="No matching customer account was found.")
+        notes = row["notes"] or "No notes saved."
+        return ExecutionResult(grounded_reply=f"{name} - {digits}: {notes} Pending balance: ₹{row['balance']:.2f}.")
+
+    if decision.intent == "CUSTOMER_SAVE":
+        if not name:
+            return clarify("Please give the customer's name.")
+        if not existing:
+            # Brand new customer: requires full 10-digit mobile number
+            if not phone or len(phone) != 10 or not phone.isdigit():
+                return clarify(NEW_CUSTOMER_PHONE_PROMPTS.get(decision.detected_lang, NEW_CUSTOMER_PHONE_PROMPTS["en"]))
+            digits = phone[-4:]
+            decision.last4_digits = digits
+            decision.phone_number = phone
+        elif not digits:
+            digits = existing["last4_digits"]
+            decision.last4_digits = digits
+        details = (decision.details or "").strip()
+        save_phone = phone if (phone and len(phone) == 10) else (existing["customer_phone"] if existing else "")
+        row = customer_details(shop_id, name, digits, customer_phone=save_phone, details=details if details else None, raw_command=transcript)
+        if details:
+            return ExecutionResult(grounded_reply=f"Details saved for {name} - {digits}.")
+        return ExecutionResult(grounded_reply=f"Customer {name} - {digits} saved.")
+
+    # KHATA_UPDATE
+    if (not name or (not re.fullmatch("[0-9]{4}", digits) and (not phone or len(phone) != 10))
+            or entry.mode not in {"UDHAAR", "JAMA"}
             or amount is None or not math.isfinite(amount) or amount <= 0 or round(amount, 2) != amount):
         return clarify("Please give the customer's name, last four digits, credit or payment, and a positive rupee amount.")
 
+    if not existing:
+        # Brand-new Name + Last 4: require full 10-digit mobile number
+        if not phone or len(phone) != 10 or not phone.isdigit():
+            return clarify(NEW_CUSTOMER_PHONE_PROMPTS.get(decision.detected_lang, NEW_CUSTOMER_PHONE_PROMPTS["en"]))
+        digits = phone[-4:]
+        decision.last4_digits = digits
+        decision.phone_number = phone
+        entry.last4_digits = digits
+        entry.phone_number = phone
+        save_phone = phone
+    else:
+        save_phone = phone if (phone and len(phone) == 10) else existing.get("customer_phone", "")
+
     # Reserve the name and identifier before looking for a separate amount.
     identity_text = transcript.casefold()
-    if details:
-        identity_text = identity_text.replace(details.casefold(), " ", 1)
     text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in identity_text)
-    spoken_name = (entry.source_name or name).strip().casefold()
+    spoken_name = (entry.source_name or decision.source_name or name).strip().casefold()
     if not spoken_name or (spoken_name.isascii() and spoken_name != name.casefold()):
         return clarify("Please repeat the customer's name.")
     name_match = re.search(r"(?<!\w)" + re.escape(spoken_name) + r"(?!\w)", text)
@@ -615,28 +894,23 @@ def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> Executi
         return clarify("Please repeat the customer's name.")
     text = text[:name_match.start()] + " " + text[name_match.end():]
     identifier = re.search(r"(?<![\d.₹])" + r"\s*".join(digits) + r"(?!\d|[.,]\d)", text)
-    if not identifier and entry.last4_words:
-        words = entry.last4_words.strip().casefold()
+    if not identifier and (entry.last4_words or decision.last4_words):
+        words = (entry.last4_words or decision.last4_words).strip().casefold()
         if "".join(_DIGIT_WORDS.get(word, "?") for word in words.split()) == digits:
             identifier = re.search(r"(?<!\w)" + re.escape(words) + r"(?!\w)", text)
+    if not identifier and save_phone and len(save_phone) == 10:
+        identifier = re.search(r"(?<![\d.₹])" + r"\s*".join(save_phone) + r"(?!\d|[.,]\d)", text)
     if not identifier:
         return clarify("Please repeat the customer's four digits.")
     text = text[:identifier.start()] + " " + text[identifier.end():]
-    if is_customer:
-        row = customer_details(shop_id, name, digits, details=details, raw_command=transcript)
-        if not row:
-            return ExecutionResult(grounded_reply="No matching customer account was found.")
-        if details is not None:
-            return ExecutionResult(grounded_reply=f"Details saved for {name} - {digits}.")
-        notes = row["notes"] or "No notes saved."
-        return ExecutionResult(grounded_reply=f"{name} - {digits}: {notes} Pending balance: ₹{row['balance']:.2f}.")
+
     numbers = re.findall(r"[+-]?(?:\d+(?:,\d{2,3})*(?:\.\d+)?|\.\d+)", text.replace("−", "-"))
     stated = any(Decimal(n.replace(",", "")) == Decimal(str(amount)) for n in numbers)
     words = (entry.amount_words or "").strip().casefold()
     if not stated and not (not numbers and words and any(c.isalpha() for c in words)
                            and re.search(r"(?<!\w)" + re.escape(words) + r"(?!\w)", text)):
         return clarify("Please specify the rupee amount separately from the customer's four digits.")
-    row = update_khata(name, digits, amount, entry.mode, raw_command=transcript, shop_id=shop_id)
+    row = update_khata(name, digits, amount, entry.mode, customer_phone=save_phone, raw_command=transcript, shop_id=shop_id)
     action = "Credit added" if entry.mode == "UDHAAR" else "Payment recorded"
     return ExecutionResult(grounded_reply=(
         f"{action} for {row['customer_name']} - {digits}: ₹{amount:.2f}. "
@@ -647,6 +921,8 @@ def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> Executi
 def execute_decision(decision: Decision, transcript: Optional[str] = None,
                      existing_items: Optional[list[str]] = None,
                      inventory_units: Optional[dict[str, str]] = None, *, shop_id=1) -> ExecutionResult:
+    if transcript:
+        transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
     if decision.intent in {"KHATA_UPDATE", "KHATA_QUERY", "CUSTOMER_SAVE", "CUSTOMER_LOOKUP"}:
         return _execute_khata(decision, transcript or "", shop_id)
     sql = decision.sql_query.strip().removesuffix(";").strip()
@@ -723,9 +999,11 @@ def execute_decision(decision: Decision, transcript: Optional[str] = None,
             legacy_action = {"ADD_INVENTORY": "ADD", "SELL_ITEM": "SELL"}.get(decision.intent)
             for item in decision.items:
                 raw_name = " ".join((item.item_name or "").lower().split())
-                canonical = ITEM_ALIASES.get(raw_name, raw_name.replace(" ", "_"))
+                canonical = ITEM_ALIASES.get(raw_name, re.sub(r"[^a-z0-9]+", "_", raw_name).strip("_"))
                 name = existing.get(raw_name, existing.get(canonical, canonical))
-                if name.casefold() not in existing and not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name):
+                if not name:
+                    name = re.sub(r"[^a-z0-9]+", "_", (item.item_name or "").lower()).strip("_")
+                if not name or (name.casefold() not in existing and not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name)):
                     raise UnknownInventoryItem(item.item_name or "item")
                 action = item.action or legacy_action
                 if action == "SELL" and transcript is not None:
@@ -789,8 +1067,8 @@ def execute_decision(decision: Decision, transcript: Optional[str] = None,
                              "bn": "Notun ponno", "te": "Kotta vastuvu", "en": "New item"}
                 label = new_label.get(decision.detected_lang, new_label["en"]) + " " if change.created else ""
                 if change.created and len(changes) == 1 and decision.detected_lang == "hi":
-                    return ExecutionResult(grounded_reply=f"{label}{name.capitalize()} add ho gaya: {amount} {unit} @ ₹{price}/{unit}{detail}.")
-                parts.append(f"{label}{name.capitalize()} (+{amount} {unit} @ ₹{price}/{unit}){detail}")
+                    return ExecutionResult(grounded_reply=f"{label}{name.title()} add ho gaya: {amount} {unit} @ ₹{price}/{unit}{detail}.")
+                parts.append(f"{label}{name.title()} (+{amount} {unit} @ ₹{price}/{unit}){detail}")
                 continue
             if action == "UPDATE_PRICE":
                 old = format(Decimal(str(before)).normalize(), "f")
@@ -981,7 +1259,7 @@ def clean_transcript(text: str) -> str:
     or Whisper repetition loops (e.g. 'add karo add karo' -> 'add karo')."""
     if not text:
         return ""
-    cleaned = text.strip()
+    cleaned = normalize_hindi_numbers(normalize_hindi_phonetics(text)).strip()
     # Iterate passes to catch multi-level or nested consecutive repetitions
     for _ in range(5):
         words = cleaned.split()
@@ -1093,6 +1371,7 @@ def run_ai_pipeline(transcript: str, shop_id=1):
     if not client:
         raise RuntimeError("Configure GROQ_API_KEY to process commands.")
 
+    transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
     inventory = read_inventory(shop_id)
     inventory_units = {row["item_name"]: row["unit"] for row in inventory}
     existing_items = list(inventory_units)
@@ -1145,6 +1424,7 @@ def process_voice_command(audio_bytes: bytes, filename: str, content_type: str, 
         file=(filename, audio_bytes, content_type),
         response_format="verbose_json",
         temperature=0.0,
+        prompt="बिक गई, बिक गया, बिक गए, बेच दिया, आया है, आई है, दूध, दही, मट्ठा, चीनी, तेल, चावल, आटा, दाल, नमक, पीपा, बोरी, उधार, जमा",
     )
 
     if isinstance(transcription, dict):

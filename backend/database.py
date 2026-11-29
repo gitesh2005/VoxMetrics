@@ -24,7 +24,7 @@ SEED_INVENTORY = (
     ("tea", 30, "packets", 180, 15),
     ("lentils", 50, "kg", 90, 30),
     ("oil", 25, "L", 130, 20),
-    ("salt", 70, "kg", 18, 55),
+    ("salt", 70, "packets", 18, 55),
 )
 
 
@@ -98,6 +98,7 @@ def init_db():
             db.execute(f"""INSERT INTO inventory(id,item_name,quantity,unit,price_per_unit,cost_price,units_sold)
                            SELECT id,item_name,quantity,unit,{price},{cost},units_sold FROM inventory_v1""")
             db.execute("DROP TABLE inventory_v1")
+        db.execute("UPDATE inventory SET unit='packets' WHERE item_name='salt' AND unit='kg'")
 
         ledger_cols = {r[1] for r in db.execute("PRAGMA table_info(khata_ledger)")}
         migrate_ledger = ledger_cols and "shop_id" not in ledger_cols
@@ -105,14 +106,19 @@ def init_db():
             db.execute("ALTER TABLE khata_ledger RENAME TO khata_v1")
         db.execute("""CREATE TABLE IF NOT EXISTS khata_ledger (
             id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL DEFAULT 1,
-            customer_key TEXT, customer_name TEXT, last4_digits TEXT, balance REAL DEFAULT 0,
-            notes TEXT DEFAULT '', updated_at TEXT, UNIQUE(shop_id,customer_key))""")
+            customer_key TEXT, customer_name TEXT, last4_digits TEXT, customer_phone TEXT DEFAULT '',
+            balance REAL DEFAULT 0, notes TEXT DEFAULT '', updated_at TEXT, UNIQUE(shop_id,customer_key))""")
         if migrate_ledger:
             fields = "id,customer_key,customer_name,last4_digits,balance,updated_at"
             if "notes" in ledger_cols:
                 fields += ",notes"
+            if "customer_phone" in ledger_cols:
+                fields += ",customer_phone"
             db.execute(f"INSERT INTO khata_ledger({fields}) SELECT {fields} FROM khata_v1")
             db.execute("DROP TABLE khata_v1")
+        current_ledger_cols = {r[1] for r in db.execute("PRAGMA table_info(khata_ledger)")}
+        if "customer_phone" not in current_ledger_cols:
+            db.execute("ALTER TABLE khata_ledger ADD COLUMN customer_phone TEXT DEFAULT ''")
         db.execute("""CREATE TABLE IF NOT EXISTS activity_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL DEFAULT 1,
             action_type TEXT, summary TEXT, raw_command TEXT, created_at TEXT)""")
@@ -121,10 +127,14 @@ def init_db():
         seed_new_shop(1, db)
         if not db.execute("SELECT 1 FROM khata_ledger WHERE shop_id=1 LIMIT 1").fetchone():
             db.executemany("""
-                INSERT INTO khata_ledger(shop_id,customer_key,customer_name,last4_digits,balance,updated_at)
-                VALUES (1,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-            """, [(f"{n.casefold()}:{d}", n, d, b) for n, d, b in
-                  [("Ramesh", "4521", 450), ("Suresh", "8812", 1200), ("Meena", "3094", 280)]])
+                INSERT INTO khata_ledger(shop_id,customer_key,customer_name,last4_digits,customer_phone,balance,updated_at)
+                VALUES (1,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            """, [(f"{n.casefold()}:{d}", n, d, p, b) for n, d, p, b in
+                  [("Ramesh", "4521", "9811124521", 450), ("Suresh", "8812", "9811128812", 1200), ("Meena", "3094", "9811123094", 280)]])
+        else:
+            db.execute("UPDATE khata_ledger SET customer_phone='9811124521' WHERE shop_id=1 AND last4_digits='4521' AND (customer_phone='' OR customer_phone IS NULL)")
+            db.execute("UPDATE khata_ledger SET customer_phone='9811128812' WHERE shop_id=1 AND last4_digits='8812' AND (customer_phone='' OR customer_phone IS NULL)")
+            db.execute("UPDATE khata_ledger SET customer_phone='9811123094' WHERE shop_id=1 AND last4_digits='3094' AND (customer_phone='' OR customer_phone IS NULL)")
 
 
 initialize_database = init_db
@@ -164,7 +174,21 @@ def log_khata_query(summary, raw_command, shop_id=1):
         _log_activity(db, "KHATA_QUERY", summary, raw_command, shop_id)
 
 
-def update_khata(customer_name, last4_digits, amount, mode, *, raw_command="", shop_id=1):
+def get_customer(shop_id, customer_name, last4_digits):
+    name = " ".join(unicodedata.normalize("NFC", customer_name or "").split())
+    if not name or not last4_digits:
+        return None
+    key = f"{name.casefold()}:{last4_digits}"
+    try:
+        with closing(sqlite3.connect(DB_PATH)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT * FROM khata_ledger WHERE shop_id=? AND customer_key=?", (shop_id, key)).fetchone()
+            return dict(row) if row else None
+    except sqlite3.Error:
+        return None
+
+
+def update_khata(customer_name, last4_digits, amount, mode, *, customer_phone="", raw_command="", shop_id=1):
     name = " ".join(unicodedata.normalize("NFC", customer_name or "").split())
     if (not name or not isinstance(last4_digits, str) or not re.fullmatch("[0-9]{4}", last4_digits)
             or type(amount) not in (int, float) or not math.isfinite(amount) or amount <= 0
@@ -176,11 +200,12 @@ def update_khata(customer_name, last4_digits, amount, mode, *, raw_command="", s
         db.execute("BEGIN IMMEDIATE")
         delta = amount if mode == "UDHAAR" else -amount
         db.execute("""
-            INSERT INTO khata_ledger(shop_id, customer_key, customer_name, last4_digits, balance, updated_at)
-            VALUES (?, ?, ?, ?, MAX(0, ?), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            INSERT INTO khata_ledger(shop_id, customer_key, customer_name, last4_digits, customer_phone, balance, updated_at)
+            VALUES (?, ?, ?, ?, ?, MAX(0, ?), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             ON CONFLICT(shop_id,customer_key) DO UPDATE SET
-                balance = MAX(0, ROUND(balance + ?, 2)), updated_at = excluded.updated_at
-        """, (shop_id, key, name, last4_digits, delta, delta))
+                balance = MAX(0, ROUND(balance + ?, 2)), updated_at = excluded.updated_at,
+                customer_phone = CASE WHEN excluded.customer_phone != '' THEN excluded.customer_phone ELSE khata_ledger.customer_phone END
+        """, (shop_id, key, name, last4_digits, customer_phone or "", delta, delta))
         row = dict(db.execute("SELECT * FROM khata_ledger WHERE shop_id=? AND customer_key = ?", (shop_id, key)).fetchone())
         if not math.isfinite(row["balance"]):
             raise ValueError("Balance exceeds the supported range")
@@ -188,7 +213,7 @@ def update_khata(customer_name, last4_digits, amount, mode, *, raw_command="", s
         return row
 
 
-def customer_details(shop_id, customer_name, digits, *, details=None, raw_command=""):
+def customer_details(shop_id, customer_name, digits, *, customer_phone="", details=None, raw_command=""):
     name = " ".join(unicodedata.normalize("NFC", customer_name).split())
     if not name or not re.fullmatch("[0-9]{4}", digits):
         raise ValueError("Customer name and four digits required")
@@ -196,21 +221,42 @@ def customer_details(shop_id, customer_name, digits, *, details=None, raw_comman
     with closing(sqlite3.connect(DB_PATH)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN IMMEDIATE")
-        if details is not None:
-            if not details.strip():
-                raise ValueError("Customer details required")
+        if details is not None or customer_phone:
+            note_val = details.strip() if details is not None else ""
             db.execute("""
-                INSERT INTO khata_ledger(shop_id,customer_key,customer_name,last4_digits,notes,updated_at)
-                VALUES (?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                INSERT INTO khata_ledger(shop_id,customer_key,customer_name,last4_digits,customer_phone,notes,updated_at)
+                VALUES (?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
                 ON CONFLICT(shop_id,customer_key) DO UPDATE SET updated_at=excluded.updated_at,
-                    notes=CASE WHEN COALESCE(notes,'')='' THEN excluded.notes
+                    customer_phone=CASE WHEN excluded.customer_phone != '' THEN excluded.customer_phone ELSE khata_ledger.customer_phone END,
+                    notes=CASE WHEN excluded.notes = '' THEN khata_ledger.notes
+                               WHEN COALESCE(notes,'')='' THEN excluded.notes
                                ELSE notes || char(10) || excluded.notes END
-            """, (shop_id, key, name, digits, details.strip()))
+            """, (shop_id, key, name, digits, customer_phone or "", note_val))
         row = db.execute("SELECT * FROM khata_ledger WHERE shop_id=? AND customer_key=?", (shop_id, key)).fetchone()
         if row:
-            action = "CUSTOMER_LOOKUP" if details is None else "CUSTOMER_SAVE"
+            action = "CUSTOMER_LOOKUP" if details is None and not customer_phone else "CUSTOMER_SAVE"
             _log_activity(db, action, f"{name} - {digits}", raw_command, shop_id)
         return dict(row) if row else None
+
+
+def delete_khata_customer(shop_id: int, khata_id: int) -> dict | None:
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT customer_name, last4_digits, balance FROM khata_ledger WHERE id=? AND shop_id=?",
+            (khata_id, shop_id),
+        ).fetchone()
+        if not row:
+            return None
+        customer_info = dict(row)
+        db.execute("DELETE FROM khata_ledger WHERE id=? AND shop_id=?", (khata_id, shop_id))
+        return customer_info
+
+
+def log_khata_activity(summary: str, raw_command: str = "", shop_id: int = 1, action: str = "KHATA"):
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        _log_activity(db, action, summary, raw_command, shop_id)
 
 
 def read_inventory(shop_id=1):

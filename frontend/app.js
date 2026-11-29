@@ -120,7 +120,7 @@ function filterCustomers() {
   const searchInput = document.getElementById("customerSearch");
   const search = searchInput ? searchInput.value.trim().toLocaleLowerCase() : "";
   const rows = ledgerAccounts.filter(row =>
-    [row.customer_name, row.last4_digits, row.notes].some(value => String(value || "").toLocaleLowerCase().includes(search)));
+    [row.customer_name, row.last4_digits, row.customer_phone, row.notes].some(value => String(value || "").toLocaleLowerCase().includes(search)));
   renderKhata(rows, search ? "No matching customers." : "No customer accounts yet.");
   updateKhataBadge();
 }
@@ -141,6 +141,14 @@ function renderKhata(accounts, emptyMessage = "No customer accounts yet.") {
     const customer = account.customer_name + " - " + account.last4_digits;
     const identity = row.insertCell();
     identity.textContent = customer;
+    const rawPhone = String(account.customer_phone || "").trim();
+    const cleanPhone = rawPhone.replace(/\D/g, "").slice(-10);
+    if (cleanPhone.length === 10) {
+      const phoneSpan = document.createElement("small");
+      phoneSpan.className = "customer-phone";
+      phoneSpan.textContent = `📱 +91 ${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`;
+      identity.append(phoneSpan);
+    }
     if (account.notes) {
       const note = document.createElement("small");
       note.className = "customer-note";
@@ -150,10 +158,14 @@ function renderKhata(accounts, emptyMessage = "No customer accounts yet.") {
     row.insertCell().textContent = balance;
     row.insertCell().textContent = formatLedgerTime(account.updated_at);
     const action = row.insertCell();
+    action.className = "khata-action-cell";
     if (account.balance > 0) {
       const link = document.createElement("a");
       const message = `नमस्ते ${account.customer_name} जी, आपके खाते में ${balance} बाकी है। कृपया भुगतान करें। धन्यवाद। Your pending shop balance is ${balance}. Thank you.`;
-      link.href = "https://wa.me/?text=" + encodeURIComponent(message);
+      const waUrl = cleanPhone.length === 10
+        ? `https://wa.me/91${cleanPhone}?text=`
+        : "https://wa.me/?text=";
+      link.href = waUrl + encodeURIComponent(message);
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.className = "whatsapp-reminder";
@@ -161,8 +173,45 @@ function renderKhata(accounts, emptyMessage = "No customer accounts yet.") {
       link.setAttribute("aria-label", "Open WhatsApp reminder for " + customer);
       action.append(link);
     } else {
-      action.textContent = "Settled";
+      const settled = document.createElement("span");
+      settled.textContent = "Settled";
+      action.append(settled);
     }
+
+    const removeBtn = document.createElement("button");
+    removeBtn.className = "btn-remove-customer";
+    removeBtn.type = "button";
+    removeBtn.title = "Remove customer";
+    removeBtn.setAttribute("aria-label", "Remove customer " + customer);
+    removeBtn.textContent = "✕";
+    removeBtn.onclick = async () => {
+      const name = account.customer_name;
+      const last4 = account.last4_digits;
+      const bal = account.balance;
+      const confirmMsg = bal > 0
+        ? `${name} - ${last4} still has ₹${bal} pending udhaar. Remove anyway?`
+        : `Remove ${name} - ${last4} from your customer list?`;
+      if (!window.confirm(confirmMsg)) return;
+
+      try {
+        const response = await shopFetch(`/api/khata/${account.id}`, { method: "DELETE" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not remove customer.");
+        applyDashboard(data);
+        showResponse({
+          heard: "(Remove Customer)",
+          reply: data.message || `Removed customer ${name} - ${last4} from khata.`,
+          type: "success",
+        });
+      } catch (err) {
+        showResponse({
+          heard: "(Remove Customer)",
+          reply: err.message || "Failed to remove customer.",
+          type: "danger",
+        });
+      }
+    };
+    action.append(removeBtn);
   }
 }
 
@@ -181,7 +230,7 @@ function renderActivity(logs, emptyMessage = "Transactions will appear here.") {
     time.dateTime = log.created_at;
     time.textContent = formatLedgerTime(log.created_at);
     const action = document.createElement("strong");
-    const category = {UDHAAR: "KHATA", JAMA: "KHATA", KHATA_QUERY: "KHATA",
+    const category = {UDHAAR: "KHATA", JAMA: "KHATA", KHATA_QUERY: "KHATA", KHATA_DELETE: "KHATA", KHATA: "KHATA",
                       ADD: "STOCK", SELL: "STOCK", CREATE_ITEM: "STOCK", UPDATE_PRICE: "PRICE",
                       CUSTOMER_SAVE: "CUSTOMER", CUSTOMER_LOOKUP: "CUSTOMER"}[log.action_type] || log.action_type;
     action.className = "activity-badge";

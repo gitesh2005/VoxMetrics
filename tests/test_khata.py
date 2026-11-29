@@ -171,3 +171,148 @@ class KhataTests(unittest.TestCase):
             self.assertEqual(result["audio_base64"], "voice")
             self.assertEqual([r["action_type"] for r in result["logs"]], ["KHATA_QUERY", "JAMA", "WELCOME"])
             self.assertEqual(len(result["khata"]), 3)
+
+    def test_customer_phone_schema_and_seed_data(self):
+        ledger = db.get_khata_ledger(shop_id=1)
+        self.assertEqual(len(ledger), 3)
+        expected = {
+            "Ramesh": ("4521", "9811124521"),
+            "Suresh": ("8812", "9811128812"),
+            "Meena": ("3094", "9811123094"),
+        }
+        for row in ledger:
+            name = row["customer_name"]
+            self.assertIn(name, expected)
+            last4, phone = expected[name]
+            self.assertEqual(row["last4_digits"], last4)
+            self.assertEqual(row["customer_phone"], phone)
+            self.assertEqual(phone[-4:], last4)
+
+    def test_strict_onboarding_vs_fast_repeat_updates(self):
+        # 1. Brand new customer on CUSTOMER_SAVE without 10-digit phone -> INCOMPLETE_INPUT
+        new_save_fail = ai.Decision(
+            intent="CUSTOMER_SAVE", customer_name="Aakash", last4_digits="7711",
+            details="Gali 5", detected_lang="hi"
+        )
+        res = ai.execute_decision(new_save_fail, "Naya customer Aakash 7711 add karo Gali 5")
+        self.assertEqual(new_save_fail.intent, "INCOMPLETE_INPUT")
+        self.assertIn("10-digit", res.grounded_reply)
+        self.assertIn("poora", res.grounded_reply)
+        self.assertIsNone(db.get_customer(1, "Aakash", "7711"))
+
+        # 2. Brand new customer on CUSTOMER_SAVE with full 10-digit phone -> SUCCESS
+        new_save_success = ai.Decision(
+            intent="CUSTOMER_SAVE", customer_name="Aakash", phone_number="9822217711",
+            details="Gali 5", detected_lang="hi"
+        )
+        res = ai.execute_decision(new_save_success, "Naya customer Aakash 9822217711 add karo Gali 5")
+        self.assertEqual(new_save_success.intent, "CUSTOMER_SAVE")
+        cust = db.get_customer(1, "Aakash", "7711")
+        self.assertIsNotNone(cust)
+        self.assertEqual(cust["customer_phone"], "9822217711")
+        self.assertEqual(cust["last4_digits"], "7711")
+        self.assertEqual(cust["notes"], "Gali 5")
+
+        # 3. Repeat updates for existing customer -> only Name + Last 4 needed!
+        update = ai.Decision(
+            intent="KHATA_UPDATE", detected_lang="hi",
+            khata=dict(mode="UDHAAR", customer_name="Aakash", last4_digits="7711", amount=150)
+        )
+        res = ai.execute_decision(update, "Aakash 7711 ka 150 rupaye udhaar likho")
+        self.assertEqual(update.intent, "KHATA_UPDATE")
+        self.assertIn("150.00", res.grounded_reply)
+        cust = db.get_customer(1, "Aakash", "7711")
+        self.assertEqual(cust["balance"], 150)
+        self.assertEqual(cust["customer_phone"], "9822217711")
+
+        # 4. Repeat lookup for existing customer -> only Name + Last 4 needed!
+        lookup = ai.Decision(
+            intent="CUSTOMER_LOOKUP", customer_name="Aakash", last4_digits="7711", detected_lang="en"
+        )
+        res = ai.execute_decision(lookup, "Aakash 7711 details")
+        self.assertEqual(lookup.intent, "CUSTOMER_LOOKUP")
+        self.assertIn("Gali 5", res.grounded_reply)
+        self.assertIn("150.00", res.grounded_reply)
+
+        # 5. Brand new customer on KHATA_UPDATE without 10-digit phone -> INCOMPLETE_INPUT
+        brand_new_khata_fail = ai.Decision(
+            intent="KHATA_UPDATE", detected_lang="hi",
+            khata=dict(mode="UDHAAR", customer_name="Pooja", last4_digits="6622", amount=200)
+        )
+        res = ai.execute_decision(brand_new_khata_fail, "Pooja 6622 ka 200 udhaar")
+        self.assertEqual(brand_new_khata_fail.intent, "INCOMPLETE_INPUT")
+        self.assertIn("10-digit", res.grounded_reply)
+        self.assertIsNone(db.get_customer(1, "Pooja", "6622"))
+
+        # 6. Brand new customer on KHATA_UPDATE with 10-digit phone in transcript -> SUCCESS
+        brand_new_khata_success = ai.Decision(
+            intent="KHATA_UPDATE", detected_lang="hi", phone_number="9833316622",
+            khata=dict(mode="UDHAAR", customer_name="Pooja", phone_number="9833316622", amount=200)
+        )
+        res = ai.execute_decision(brand_new_khata_success, "Pooja 9833316622 ka 200 udhaar")
+        self.assertEqual(brand_new_khata_success.intent, "KHATA_UPDATE")
+        pooja = db.get_customer(1, "Pooja", "6622")
+        self.assertIsNotNone(pooja)
+        self.assertEqual(pooja["customer_phone"], "9833316622")
+        self.assertEqual(pooja["last4_digits"], "6622")
+        self.assertEqual(pooja["balance"], 200)
+
+        # 7. Fast repeat payment for Pooja with only Name + Last 4
+        payment = ai.Decision(
+            intent="KHATA_UPDATE", detected_lang="hi",
+            khata=dict(mode="JAMA", customer_name="Pooja", last4_digits="6622", amount=50)
+        )
+        res = ai.execute_decision(payment, "Pooja 6622 jama 50")
+        self.assertEqual(payment.intent, "KHATA_UPDATE")
+        self.assertIn("150.00", res.grounded_reply)
+        pooja = db.get_customer(1, "Pooja", "6622")
+        self.assertEqual(pooja["balance"], 150)
+
+    def test_delete_khata_customer_endpoint_and_isolation(self):
+        # 1. Direct database helper test
+        ledger_initial = db.get_khata_ledger(shop_id=1)
+        self.assertEqual(len(ledger_initial), 3)
+        target = ledger_initial[0]
+        deleted = db.delete_khata_customer(shop_id=1, khata_id=target["id"])
+        self.assertIsNotNone(deleted)
+        self.assertEqual(deleted["customer_name"], target["customer_name"])
+        self.assertEqual(deleted["last4_digits"], target["last4_digits"])
+        self.assertEqual(deleted["balance"], target["balance"])
+        self.assertEqual(len(db.get_khata_ledger(shop_id=1)), 2)
+
+        # Non-existent customer returns None
+        self.assertIsNone(db.delete_khata_customer(shop_id=1, khata_id=999999))
+        self.assertIsNone(db.delete_khata_customer(shop_id=1, khata_id=target["id"]))
+
+        # 2. Multi-tenant isolation for delete
+        shop2_id = db.register_shop("9111111111", "Shop Two", "pass123")
+        db.update_khata("Kavita", "9988", 300, "UDHAAR", customer_phone="9811119988", shop_id=shop2_id)
+        cust_shop2 = db.get_khata_ledger(shop_id=shop2_id)[0]
+
+        # Shop 1 cannot delete Shop 2's customer
+        self.assertIsNone(db.delete_khata_customer(shop_id=1, khata_id=cust_shop2["id"]))
+        self.assertEqual(len(db.get_khata_ledger(shop_id=shop2_id)), 1)
+
+        # 3. HTTP DELETE endpoint test
+        with TestClient(main.app) as client:
+            # Unauthorized request returns 401
+            unauth = client.delete(f"/api/khata/{cust_shop2['id']}")
+            self.assertEqual(unauth.status_code, 401)
+
+            # Login as Shop 2
+            token2 = client.post("/api/auth/login", json={"phone": "9111111111", "password": "pass123"}).json()["token"]
+            client.headers["Authorization"] = f"Bearer {token2}"
+
+            # Trying to delete an invalid/shop 1 ID returns 404
+            not_found = client.delete("/api/khata/999999")
+            self.assertEqual(not_found.status_code, 404)
+
+            # Successfully delete Shop 2's customer
+            res = client.delete(f"/api/khata/{cust_shop2['id']}")
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data["status"], "ok")
+            self.assertIn("Kavita", data["message"])
+            self.assertEqual(len(data["khata"]), 0)
+            self.assertEqual(data["logs"][0]["action_type"], "KHATA")
+            self.assertIn("Removed customer Kavita - 9988 from khata", data["logs"][0]["summary"])

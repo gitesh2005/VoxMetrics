@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from groq import GroqError
 from pydantic import BaseModel, Field, ValidationError
 
+import re
 from .ai_pipeline import (
     Command,
     deduplicate_sentences,
@@ -22,11 +23,36 @@ from .ai_pipeline import (
     process_voice_command,
     run_ai_pipeline,
 )
-from .database import authenticate_shop, find_shop, register_shop, get_khata_ledger, get_recent_logs, init_db, read_inventory
+from .database import (
+    authenticate_shop,
+    delete_khata_customer,
+    find_shop,
+    get_customer,
+    get_khata_ledger,
+    get_recent_logs,
+    init_db,
+    log_khata_activity,
+    read_inventory,
+    register_shop,
+)
 
 
 logger = logging.getLogger("voxmetrics")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+
+def check_customer_guardrail(intent: str, customer_name: str, last4_digits: str, phone_number: str, shop_id: int = 1):
+    """Enforce strict onboarding with a full 10-digit mobile number for brand-new customers,
+    while allowing fast repeat-updates for existing customers matching by (shop_id, customer_name, last4_digits)."""
+    if intent in {"CUSTOMER_SAVE", "KHATA_UPDATE"}:
+        existing = get_customer(shop_id, customer_name, last4_digits) if (customer_name and last4_digits) else None
+        if not existing:
+            clean = re.sub(r"\D", "", phone_number or "")
+            if len(clean) == 12 and clean.startswith("91"):
+                clean = clean[2:]
+            if len(clean) != 10:
+                return False, "Naye customer ko add karne ke liye unka poora 10-digit mobile number bataiye."
+    return True, ""
 
 
 @asynccontextmanager
@@ -39,7 +65,7 @@ app = FastAPI(title="VoxMetrics", version="2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -145,6 +171,19 @@ def get_inventory(request: Request, response: Response = None):
         if response is not None:
             response.status_code = 503
     return {"inventory": rows, "shop_name": request.state.shop_name, **ledger_state(shop_id)}
+
+
+@app.delete("/api/khata/{khata_id}")
+def delete_customer(khata_id: int, request: Request):
+    shop_id = request.state.shop_id
+    customer = delete_khata_customer(shop_id, khata_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found.")
+    name = customer["customer_name"]
+    last4 = customer["last4_digits"]
+    summary = f"Removed customer {name} - {last4} from khata"
+    log_khata_activity(summary, raw_command="", shop_id=shop_id, action="KHATA")
+    return {"status": "ok", "message": summary, **ledger_state(shop_id)}
 
 
 @app.exception_handler(RequestValidationError)
