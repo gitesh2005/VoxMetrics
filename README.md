@@ -1,136 +1,218 @@
 # VoxMetrics 🎙️
 
-**Multilingual, Voice-First AI Inventory & Business Analytics Copilot for Indian Kirana Stores**
+**Multilingual, Voice-First AI Copilot & Counter Assistant for Indian Kirana Stores**
 
-VoxMetrics is a zero-typing, voice-first inventory management and business analytics assistant purpose-built for India's 12+ million Kirana (local grocery) shopkeepers. Store owners can speak naturally in **Hindi, Hinglish, Tamil, Marathi, Bengali, or English** to restock goods, log customer sales with sub-unit conversions, inspect inventory health, and query business profits on demand.
-
----
-
-## 🎯 Problem Statement
-
-Most Indian Kirana owners run busy retail counters where typing on screens is impractical:
-- Stock tracking is maintained in physical paper bahi-khata or kept in memory.
-- Shopkeepers frequently code-switch between Indian languages, English, and regional slang.
-- Daily transactions involve fractional sub-units (e.g., *"500 gram cheeni"*, *"250 ml doodh"*).
-- Owners need immediate answers to business questions (*"Which item brought the highest profit today?"*, *"What items are running low?"*) without manual spreadsheet calculations.
-
-**VoxMetrics Core v1** resolves this by turning natural spoken speech into validated, parameterized SQLite transactions, dynamic Chart.js visualizations, and localized voice responses.
+[![Live App](https://img.shields.io/badge/Live%20App-voxmetrics--z3wt.onrender.com-success?style=for-the-badge&logo=render)](https://voxmetrics-z3wt.onrender.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.165.0-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Groq](https://img.shields.io/badge/Groq-Whisper%20Large%20v3%20%7C%20LLM-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com/)
+[![SQLite3](https://img.shields.io/badge/SQLite3-Authorizer%20Firewall-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 
 ---
 
-## 🏗️ Architecture & Pipeline
+## 🌐 Live Deployment & Testing Credentials
+
+> ### 🚀 Live Application URL
+> **[https://voxmetrics-z3wt.onrender.com](https://voxmetrics-z3wt.onrender.com)**
+>
+> **Demo Store Credentials:**
+> - **Phone Number:** `9876543210`
+> - **Password:** `1234`
+> - *(Or click the pre-filled **"Fill Demo Store"** button directly on the Counter Lock screen)*
+> - **Shop Name:** Gupta Kirana Store (`shop_id = 1`)
+
+> [!IMPORTANT]
+> ### ⚠️ Critical Testing Notes for Judges & Testers
+> 1. **Groq Free API Key Rate Limit (TPM / RPM):**
+>    This deployment uses a free-tier Groq API key with strict requests-per-minute (RPM) and tokens-per-minute (TPM) quotas. Please leave a **3–5 second pause between consecutive voice or text commands** so the token bucket does not throttle (`429 Rate Limit`), even with automatic multi-model fallback enabled.
+> 2. **Render Free Tier Cold Start:**
+>    Render spins down inactive instances after 15 minutes of idle time. If accessing the site fresh, please allow **~50 seconds for the initial server wake-up**. Subsequent interactions respond with sub-second latency.
+
+---
+
+## 🛒 The Problem: India's 12+ Million Kirana Stores
+
+India is home to over **12 million Kirana stores** (local mom-and-pop grocery shops) representing over **85% of India's grocery retail**. Despite rapid digitization in UPI payments and logistics, the storefront counter remains analog and chaotic:
+
+1. **Screen Typing is Impractical:** Kirana owners manage high-traffic counters with dusty, oily, or occupied hands while weighing grains and bagging produce. Typing on smartphones or POS touchscreens creates checkout bottlenecks.
+2. **Multilingual Code-Switching:** Kirana owners and customers rarely converse in textbook English or pure Hindi. They rapidly alternate between Hindi, Marathi, Tamil, Bengali, Kannada, Gujarati, and colloquial **Hinglish**.
+3. **Wholesale Packaging & Fractional Units:** Supplies arrive in wholesale packaging (*"2 pipa tel"*, *"5 bori chawal"*, *"1 darjan sabun"*), while customers buy in conversational fractions (*"500 gram cheeni"*, *"250 ml doodh"*, *"aadha kilo dal"*, *"teen pao chawal"*). Conventional POS and ERP software cannot understand these regional measures.
+4. **Paper Bahi-Khata (Informal Credit):** Kirana commerce relies heavily on informal community credit (*Udhaar*). Traditional paper notebooks lead to forgotten debts, disputed balances, awkward manual accounting, and no automated reminder mechanisms.
+5. **Counter Security & Foot Traffic:** Assistants, delivery workers, and customers hover around the counter. When the shopkeeper steps away, the store's inventory and credit ledger must lock instantly to protect sensitive data.
+
+---
+
+## 💡 The Solution: VoxMetrics
+
+**VoxMetrics** is a zero-typing, voice-first intelligent assistant that transforms natural spoken speech into validated, parameterized SQLite transactions, dynamic Chart.js visualizations, and localized voice responses.
 
 ```
-+-------------------------------------------------------------------------+
-|                           VOXMETRICS CORE v1                            |
-+-------------------------------------------------------------------------+
-                                     |
-               [1] Voice Capture (Frontend / Web Audio API)
-                    - Browser PCM recording @ native AudioContext sample rate
-                    - Real-time mic volume level meter (AnalyserNode)
-                    - "Hear My Recording" local WAV playback verification
-                                     |
-                                     v  (POST /api/voice-command)
-               [2] Whisper Confidence Gate & Deduplication
-                    - Groq Whisper (whisper-large-v3, verbose_json)
-                    - Confidence gate (no_speech_prob > 0.65 / artifacts)
-                    - Transcript loop deduplicator (clean_transcript)
-                                     |
-                                     v  (Clean Transcript)
-               [3] Structured LLM Extraction
-                    - Groq LLM (llama-3.3-70b-versatile, temperature=0.0)
-                    - Strict JSON: detected_lang, intent, item_name, quantity, metric
-                    - Frequency (0.6) and presence (0.3) repetition penalties
-                                     |
-                                     v
-               [4] Deterministic Validation & SQLite Firewall
-                    - Whitelist check against canonical inventory catalog
-                    - Anti-hallucination: reads real SQLite before_qty & after_qty
-                    - SQL Authorizer blocks DROP / DELETE / ALTER / TRUNCATE
-                    - Incomplete input trap: missing quantities prompt for info
-                                     |
-                                     v
-               [5] Multimodal Feedback
-                    - Live inventory table update & flash animation
-                    - Chart.js dynamic bar chart updates (Profit / Quantities)
-                    - Localized spoken audio confirmation via gTTS
-                    - Global single-audio lock (zero playback overlapping)
++══════════════════════════════════════════════════════════════════════════════════+
+|                           VOXMETRICS SYSTEM TOPOLOGY                             |
++══════════════════════════════════════════════════════════════════════════════════+
+
+   [ Kirana Counter Voice Input ]
+   (Spoken Hindi / Hinglish / Regional: "10 packet mattha add karo aur 2 pipa tel aaya")
+                               │
+                               ▼
+   ┌────────────────────────────────────────────────────────┐
+   │ [1] Frontend Audio Capture & Signal Quality            │
+   │  - Web Audio API (ScriptProcessorNode @ 44.1 / 48 kHz) │
+   │  - AnalyserNode: Real-time RMS mic volume visualizer   │
+   │  - Peak Amplitude Gate (< 0.015 silent chunks abort)   │
+   │  - 16-bit PCM WAV Encoder -> Blob                      │
+   │  - "Hear My Recording" verification audio player       │
+   └────────────────────────────────────────────────────────┘
+                               │
+                               ▼  POST /api/voice-command (Multipart WAV)
+   ┌────────────────────────────────────────────────────────┐
+   │ [2] Groq Whisper (whisper-large-v3) & Confidence Gate │
+   │  - Verbose JSON transcription (temperature = 0.0)      │
+   │  - Silence artifact filter ("thank you", "subscribe")  │
+   │  - Confidence Guard: average no_speech_prob > 0.65     │
+   │  - Repetition loop collapser: clean_transcript()       │
+   └────────────────────────────────────────────────────────┘
+                               │
+                               ▼  (Deduplicated Clean Transcript)
+   ┌────────────────────────────────────────────────────────┐
+   │ [3] Structured Reasoning & Translation Engine          │
+   │  - Groq LLM (llama-3.3-70b-versatile / 8b-instant /    │
+   │    openai/gpt-oss-120b rate-limit fallback hierarchy)  │
+   │  - Open-Vocabulary Regional Grocery Translation       │
+   │  - Strict Pydantic JSON Contract (Decision Schema)     │
+   └────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+   ┌────────────────────────────────────────────────────────┐
+   │ [4] Deterministic Validation & Firewall (Python Layer) │
+   │  - Wholesale unit scales: 1 pipa -> 10 L, bori -> 50 kg│
+   │  - Fractional sub-units: 500g -> 0.5kg, 250ml -> 0.25L │
+   │  - Udhaar Guardrail: 10-digit mobile for new customers │
+   │  - SQLite Authorizer: blocks DROP/ALTER/DELETE hacks   │
+   │  - Incomplete input detector: prompts missing amounts  │
+   └────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+   ┌────────────────────────────────────────────────────────┐
+   │ [5] SQLite Database Transaction (Single Mutex Lock)    │
+   │  - Multi-tenant shop_id isolation across all tables   │
+   │  - Atomic before_qty & after_qty verification          │
+   │  - Zero arithmetic hallucination: facts grounded in DB │
+   │  - Chronological audit logging in activity_logs        │
+   └────────────────────────────────────────────────────────┘
+                               │
+                               ▼
+   ┌────────────────────────────────────────────────────────┐
+   │ [6] Multimodal Feedback & Localized Speech Response    │
+   │  - Spoken Hindi / English / Regional TTS via gTTS      │
+   │  - Global single-audio lock (zero audio overlap)       │
+   │  - Dynamic Chart.js profit & analytics visualization   │
+   │  - CSS highlight flash on modified table rows          │
+   │  - 1-Click WhatsApp reminder (wa.me/91XXXXXXXXXX)      │
+   └────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## ✨ Core v1 Features
+## ✨ Key Features & Capabilities
 
-### 1. Hands-Free Voice Pipeline
-- **Native Browser Recording:** Captures uncompressed PCM audio via `ScriptProcessorNode` at the browser's native `audioContext.sampleRate` (44.1 kHz / 48 kHz), ensuring natural pitch and speed.
-- **Microphone Signal Monitoring:** An `AnalyserNode` drives a real-time RMS volume level meter for clear visual feedback.
-- **"Hear My Recording" Player:** Creates a local blob URL (`URL.createObjectURL`) right under the Live Response card so store owners can replay the exact audio received by Groq Whisper.
-- **In-Flight UI Locking:** Automatically disables mic and send triggers while commands are processing to prevent duplicate requests.
+### 1. Multi-Page Architecture & Counter Security
+- **Multi-Page Layout:**
+  - `/` &rarr; **Inventory & Profit Analytics Dashboard:** Real-time stock table, unit pricing, cumulative units sold, and dynamic Chart.js analytics.
+  - `/khata` &rarr; **Voice Udhaar Khata & Customer Directory:** Customer credit accounts, pending balances, delivery notes, and **Live Voice Activity Log**.
+- **Counter Lockout (`lockCounter`):**
+  - Instant **"Lock Counter"** button in the header.
+  - Immediately cuts off active TTS audio playback (`currentAudio.pause()`).
+  - Releases hardware microphone streams (`micStream.getTracks().forEach(t => t.stop())`).
+  - Revokes active sessions on the backend (`POST /api/auth/logout`) and clears `localStorage`.
+  - Dispatches cross-tab `storage` events, automatically locking every secondary tab on the shop counter.
+- **Multi-Tenant `shop_id` Isolation:**
+  - Every table (`shops`, `inventory`, `khata_ledger`, `activity_logs`) enforces strict `shop_id` scoping.
+  - Owner login issues a 12-hour cryptographically secure Bearer token (`secrets.token_urlsafe(32)`).
+  - Pre-loaded demo store: **Phone `9876543210` / Password `1234`** (Gupta Kirana Store).
 
-### 2. Regional Slang & Unit Normalization
-- **Multilingual Alias Resolution:** Maps colloquial terms directly to standard inventory items:
-  - `mattha`, `dahi`, `thayir`, `doi` &rarr; `curd` (packets)
-  - `cheeni`, `sakkarai`, `sakkar` &rarr; `sugar` (kg)
-  - `doodh`, `paal`, `dudh` &rarr; `milk` (L)
-  - `chawal`, `arisi`, `biyam` &rarr; `rice` (kg)
-  - `chai`, `tea patti`, `chai patti` &rarr; `tea` (packets)
-  - `dal`, `lentils`, `daal`, `pappu` &rarr; `lentils` (kg)
-  - `tel`, `oil`, `nune` &rarr; `oil` (L)
-  - `namak`, `salt`, `uppu` &rarr; `salt` (kg)
-- **Sub-Unit Conversion:** Automatically converts conversational sub-units into decimal base units (`500 gram` &rarr; `0.5 kg`, `250 ml` &rarr; `0.25 L`).
+### 2. Open-Vocabulary Multilingual Grocery Translation
+Unlike rigid legacy POS systems that depend on hardcoded dictionaries, VoxMetrics features **open-vocabulary zero-shot grocery translation**:
+- Automatically translates any spoken Hindi, Hinglish, or regional Indian grocery item into its standard English grocery catalog name in Title Case:
+  - `गुड` / `गुड़` / `gud` &rarr; **Jaggery** *(guaranteed grocery classification, never mistaken for the English adjective "good")*
+  - `चीनी` / `शक्कर` / `sakkarai` &rarr; **Sugar**
+  - `दही` / `मट्ठा` / `thayir` / `doi` &rarr; **Curd**
+  - `दूध` / `dudh` / `paal` &rarr; **Milk**
+  - `तेल` / `tel` / `nune` / `ennai` &rarr; **Oil**
+  - `हल्दी` &rarr; **Turmeric** | `जीरा` &rarr; **Cumin** | `धनिया` &rarr; **Coriander**
+  - `बेसन` &rarr; **Gram Flour** | `सूजी` &rarr; **Semolina** | `पोहा` &rarr; **Flattened Rice**
+  - `साबुन` &rarr; **Soap** | `मंजन` &rarr; **Toothpaste** | `चाय पत्ती` &rarr; **Tea**
+- Restocks new items automatically on the fly via `CREATE_ITEM` when quantity, unit, and selling price are spoken.
 
-### 3. Real-Time Analytics & Dynamic Charts
-- **Analytics Metric Disambiguation:** Distinguishes between price, profit, and stock queries:
-  - *Expensive / Mehnga / Rate:* Queries `price DESC`
-  - *Cheapest / Sasta:* Queries `price ASC`
-  - *Profit / Kamai / Revenue:* Queries `(price * units_sold) DESC`
-  - *Best-selling / Sabse zyada bika:* Queries `units_sold DESC`
-  - *Low Stock / Kam bacha hai:* Queries `quantity ASC`
-- **Dynamic Chart.js Visualization:** Toggles between standard item-wise profit and specific multi-item query analytics.
-- **Spoken Audio Feedback:** Converts grounded response strings into speech using **gTTS** across Hindi, Tamil, and English fallback chains.
+### 3. Deterministic Kirana Wholesale & Fractional Conversions
+Regular expressions and mathematical multipliers ensure zero arithmetic hallucinations:
 
-### 4. Anti-Hallucination & SQL Guardrails
-- **Whisper Confidence Gate:** Rejects empty audio, strings shorter than 2 characters, Whisper silence artifacts (`"thank you"`, `"thanks for watching"`), or audio with `no_speech_prob > 0.65` with a clear retry prompt before reaching the LLM.
-- **Repetition Collapsing:** Python `clean_transcript()` eliminates trailing silence echo loops (e.g., `"add karo add karo"` &rarr; `"add karo"`), while `deduplicate_sentences()` strips duplicated phrases from responses.
-- **Database Grounding:** Quantities are never invented. The backend reads exact `before_qty` and `after_qty` directly from SQLite to form the confirmation fact string.
-- **SQL Injection Firewall:** Enforces authorizer hooks allowing only safe `SELECT` and authorized column updates while preventing `DROP`, `DELETE`, `ALTER`, or `INSERT`.
-- **Missing-Quantity Safeguard:** If an update command lacks a number (*"Add sugar"*), the system flags `INCOMPLETE_INPUT` and prompts for clarification rather than assuming a default value.
+| Spoken Kirana Term | Regional Spellings | Converted Unit | Mathematical Factor |
+| :--- | :--- | :---: | :--- |
+| **Pipa / Tin / Dabba** | `pipa`, `पीपा`, `tin`, `टिन`, `dabba`, `डब्बा` | **`L`** | **1 Pipa = 10 Liters** (Cooking oil, mustard oil, ghee) |
+| **Bori / Katta / Bora** | `bori`, `बोरी`, `katta`, `कट्टा`, `bora`, `बोरा` | **`kg`** | **1 Bori/Katta = 50 Kilograms** (Rice, sugar, flour, lentils) |
+| **Darjan / Dozen** | `darjan`, `दर्जन`, `dozen` | **`pieces`** | **1 Darjan = 12 count units** |
+| **Pao / Pav** | `pao`, `pav`, `पाव` | Item Base Unit | **0.25 × Base Unit** (*teen pao* = 0.75) |
+| **Aadha / Half** | `aadha`, `आधा`, `half` | Item Base Unit | **0.5 × Base Unit** |
+| **Sawa** | `sawa`, `सवा` | Item Base Unit | **1.25 × Base Unit** |
+| **Dedh** | `dedh`, `डेढ़` | Item Base Unit | **1.5 × Base Unit** |
+| **Dhai** | `dhai`, `ढाई` | Item Base Unit | **2.5 × Base Unit** |
+| **Grams / gm** | `g`, `gm`, `gram`, `ग्राम` | **`kg`** | **0.001 × kg** (*500 gram* = 0.5 kg) |
+| **Milliliters / ml** | `ml`, `milliliter`, `मिलीलीटर` | **`L`** | **0.001 × L** (*250 ml* = 0.25 L) |
+| **Salt Rule** | `namak`, `salt`, `uppu` | **`packets`** | Salt defaults strictly to **packets** (not kg) |
 
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technology | Purpose |
-|-------|------------|---------|
-| **Backend Framework** | [FastAPI](https://fastapi.tiangolo.com/) (Python 3.10+) | High-performance asynchronous REST API |
-| **Server** | [Uvicorn](https://www.uvicorn.org/) | Production ASGI web server |
-| **Database** | [SQLite3](https://www.sqlite.org/) | Zero-config embedded relational store with read/write authorizer |
-| **Speech-to-Text** | [Groq Whisper](https://console.groq.com/) (`whisper-large-v3`) | High-speed, multilingual Indian accent transcription |
-| **Reasoning Engine** | [Groq API](https://console.groq.com/) (`llama-3.3-70b-versatile`) | Structured JSON intent classification and SQL extraction |
-| **Text-to-Speech** | [gTTS](https://github.com/pndurette/gTTS) (Google TTS) | Native local language audio generation |
-| **Audio Processing** | Web Audio API (`AudioContext`, `AnalyserNode`) | In-browser audio capture, volume metering & WAV encoding |
-| **Frontend UI** | HTML5, CSS3, Vanilla JavaScript (ES6+) | Lightweight, dependency-free responsive dashboard |
-| **Data Visualization** | [Chart.js](https://www.chartjs.org/) | Responsive bar charts for inventory and profit analytics |
+### 4. Udhaar Khata Guardrails & Debt Recovery
+- **10-Digit Mobile Onboarding Guardrail:**
+  - If a customer is brand-new to the store's ledger, the assistant refuses to create the account without a **full 10-digit mobile number** (e.g., *"Naye customer ko add karne ke liye unka poora 10-digit mobile number bataiye"*).
+  - Eliminates duplicate accounts, ambiguous names, and ghost credit entries.
+- **Fast Name + Last 4 Digits for Regulars:**
+  - Once onboarded, repeat transactions take 2 seconds: shopkeeper speaks **Name + Last 4 digits** (*"Ramesh 4521 ka 200 jama karo"*).
+- **1-Click WhatsApp Payment Reminders:**
+  - For any customer with an outstanding debt (`balance > 0`), a WhatsApp action button formats a direct `https://wa.me/91XXXXXXXXXX?text=...` link.
+  - Pre-populates a polite, bilingual reminder:
+    > *"नमस्ते Ramesh जी, आपके खाते में ₹450.00 बाकी है। कृपया भुगतान करें। धन्यवाद। Your pending shop balance is ₹450.00. Thank you."*
+- **Safe Customer Removal (`✕`):**
+  - Includes a deletion button next to each customer with an intelligent confirmation check: warns if the customer still owes money (*"Ramesh - 4521 still has ₹450 pending udhaar. Remove anyway?"*).
+- **Live Voice Activity Log:**
+  - Every voice transaction, stock change, price update, and credit entry is audited chronologically with timestamps and operation tags.
 
 ---
 
 ## 🗣️ Tested Sample Voice Commands
 
-| Category | Spoken Command | Detected Intent & System Action | Spoken & Visual Output |
-|----------|----------------|---------------------------------|------------------------|
-| **Add Inventory** | *"10 packet mattha add karo"* | `ADD_INVENTORY` &rarr; Resolves `curd`, adds `+10` packets in SQLite | *"Curd stock update hua: 60 packets -> 70 packets (+10 packets joda gaya)."* |
-| **Sell with Sub-units** | *"500 gram cheeni bik gaya"* | `SELL_ITEM` &rarr; Resolves `sugar`, converts `500g` to `0.5 kg`, deducts stock | *"Sugar bik gaya: 100 kg -> 99.5 kg (0.5 kg kam hua)."* |
-| **Expensive Query** | *"Konsa item sabse mehnga hai?"* | `ANALYTICS_QUERY` &rarr; Executes `ORDER BY price DESC LIMIT 3` | *"Sabse mehenga item: Tea (₹180), Oil (₹130), Lentils (₹90)."* + Bar chart update |
-| **Profit Analytics** | *"Innaki highest profit entha item?"* | `ANALYTICS_QUERY` &rarr; Queries `(price * units_sold) DESC` in Tamil | *"Atiga labam thantha item: Sugar (₹2700), Milk (₹1100), Rice (₹2200)."* |
-| **Low-Stock Alert** | *"Konsa saman kam bacha hai?"* | `ANALYTICS_QUERY` &rarr; Executes `ORDER BY quantity ASC LIMIT 3` | *"Sabse kam stock in items ka hai: Oil (25 L), Tea (30 packets), Lentils (50 kg)."* |
-| **Guardrail Trigger** | *"Doodh add karo"* | `INCOMPLETE_INPUT` &rarr; Quantity missing, update blocked | *"Doodh ki quantity missing hai. Kitna amount jodna (add) karna hai?"* |
+| Category | Spoken Command | Detected Intent & Pipeline Action | Spoken & Visual Output |
+| :--- | :--- | :--- | :--- |
+| **Wholesale Restock** | *"10 packet mattha add karo aur 2 pipa tel aaya"* | `INVENTORY_UPDATE` &rarr; Resolves `curd` (+10 packets), converts `2 pipa tel` &rarr; +20 L `oil`. | *"Stock update ho gaya: Curd (+10 packets), Oil (+20 L (2 pipa), total stock 45 L)."* |
+| **Fractional Sale** | *"500 gram cheeni bik gaya"* | `INVENTORY_UPDATE` &rarr; Resolves `sugar`, converts `500g` &rarr; 0.5 kg, deducts stock. | *"Sugar bik gaya: 100 kg -> 99.5 kg (0.5 kg kam hua)."* |
+| **Open-Vocabulary Add** | *"5 kilo haldi 80 rupaye mein add karo"* | `CREATE_ITEM` &rarr; Zero-shot translates to `Turmeric`, adds 5 kg @ ₹80/kg. | *"Naya product add ho gaya: Turmeric, 5 kg, ₹80/kg."* |
+| **Price Update** | *"Cheeni ka naya rate 50 rupaye karo"* | `UPDATE_PRICE` &rarr; Sets `price_per_unit = 50.0` for `sugar`. | *"Sugar ka naya rate update ho gaya: ₹50/kg."* |
+| **Profit Analytics** | *"Sabse zyada kamai konsi item se hui?"* | `ANALYTICS_QUERY` &rarr; Computes `(price * units_sold) DESC`. | *"Sabse zyada kamai in items se hui: Sugar (₹2700), Rice (₹2200), Milk (₹1100)."* + Bar chart update |
+| **Khata Guardrail Trap** | *"Vikram ke naam 500 udhaar likho"* | `INCOMPLETE_INPUT` &rarr; New customer detected without mobile. | *"Naye customer ko add karne ke liye unka poora 10-digit mobile number bataiye."* |
+| **Khata Onboarding** | *"Vikram mobile 9812345678 ke naam 500 udhaar likho"* | `KHATA_UPDATE` &rarr; Registers `vikram:5678`, records ₹500 balance. | *"Credit added for Vikram - 5678: ₹500.00. Pending balance: ₹500.00."* |
+| **Khata Regular Payment** | *"Ramesh 4521 ka 200 jama karo"* | `KHATA_UPDATE (JAMA)` &rarr; Deducts ₹200 from Ramesh's balance. | *"Payment recorded for Ramesh - 4521: ₹200.00. Pending balance: ₹250.00."* |
+| **Noise Error Trap** | *"asdfghj noise test"* | `NOISE_ERROR` &rarr; Whisper confidence / artifact rejection. | *"Aapki aawaz theek se sunai nahi di. Kripya dobara bolein."* |
+
+---
+
+## 🛠️ Tech Stack Breakdown
+
+| Component | Technology | Version | Purpose |
+| :--- | :--- | :---: | :--- |
+| **Backend Framework** | [FastAPI](https://fastapi.tiangolo.com/) | `0.165.0` | Asynchronous REST API, multipart audio streaming, auth middleware |
+| **ASGI Web Server** | [Uvicorn](https://www.uvicorn.org/) | `0.54.0` | Production ASGI web server |
+| **Database** | [SQLite3](https://www.sqlite.org/) | Embedded | Multi-tenant schema with `shop_id` scoping & authorizer firewall |
+| **Speech-to-Text** | [Groq Whisper](https://console.groq.com/) | `whisper-large-v3` | High-speed multilingual Indian accent speech recognition |
+| **Reasoning Engine** | [Groq Chat Completions](https://console.groq.com/) | `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` / `openai/gpt-oss-120b` | Structured JSON extraction with multi-model rate-limit fallback |
+| **Text-to-Speech (TTS)** | [gTTS](https://github.com/pndurette/gTTS) | `2.5.4` | Regional Indian language speech synthesis with ISO routing |
+| **Audio Processing** | Web Audio API | Browser Native | 16-bit uncompressed PCM WAV encoding @ 44.1/48 kHz, AnalyserNode RMS meter |
+| **Frontend UI** | HTML5 / CSS3 / Vanilla JS | ES6+ | Zero-framework responsive counter UI with multi-tab storage synchronization |
+| **Data Visualization** | [Chart.js](https://www.chartjs.org/) | `4.4.0` | Real-time animated bar charts for profit and analytics metrics |
 
 ---
 
 ## 🚀 Local Installation & Setup
 
 ### Prerequisites
-- Python 3.10 or higher
+- Python 3.10, 3.11, or 3.12
 - A free [Groq API Key](https://console.groq.com/keys)
 
 ### Step-by-Step Instructions
@@ -140,53 +222,47 @@ Most Indian Kirana owners run busy retail counters where typing on screens is im
 git clone https://github.com/your-username/VoxMetrics.git
 cd VoxMetrics
 
-# 2. Create and activate a virtual environment
+# 2. Create and activate a Python virtual environment
 python -m venv venv
-# Windows:
-venv\Scripts\activate
+
+# Windows (PowerShell):
+.\venv\Scripts\Activate.ps1
 # macOS / Linux:
 # source venv/bin/activate
 
-# 3. Install dependencies
+# 3. Install production dependencies
 pip install -r requirements.txt
 
-# 4. Configure environment variables
+# 4. Configure your environment credentials
 # Create a .env file in the root directory:
-echo GROQ_API_KEY=gsk_your_actual_groq_api_key_here > .env
+echo GROQ_API_KEY=gsk_your_groq_api_key_here > .env
 
-# 5. Start the development server
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+# 5. Start the local development server
+uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Once running, navigate to `http://localhost:8000` in Google Chrome or any Chromium-based browser (ensure microphone access is granted).
+Open your browser to `http://localhost:8000` (or `http://localhost:8000/khata` for the Khata ledger). Ensure microphone permissions are granted.
 
 ---
 
-## 🌐 Deployment to Render
+## 🌐 Production Deployment on Render
 
-VoxMetrics can be deployed directly to [Render](https://render.com/) as a Python Web Service:
+VoxMetrics is configured for 1-click continuous deployment on **Render**:
 
-1. **Push Code to GitHub:** Ensure your latest commits are pushed to your GitHub repository.
-2. **Create New Web Service:**
-   - Log in to Render and click **New +** &rarr; **Web Service**.
-   - Connect your GitHub repository.
-3. **Configure Settings:**
-   - **Name:** `voxmetrics`
-   - **Environment:** `Python 3`
-   - **Region:** Choose the region closest to your users (e.g., Singapore or Frankfurt).
-   - **Branch:** `main`
-   - **Build Command:**
-     ```bash
-     pip install -r requirements.txt
-     ```
-   - **Start Command:**
-     ```bash
-     uvicorn main:app --host 0.0.0.0 --port $PORT
-     ```
-4. **Add Environment Variables:**
-   - Under the **Environment Variables** tab, add:
-     - `GROQ_API_KEY` = `gsk_your_actual_groq_api_key_here`
-5. **Deploy:** Click **Create Web Service**. Once the build finishes, open the provided `https://voxmetrics.onrender.com` URL.
+1. **Repository:** Link your GitHub repository in the Render dashboard (**New + &rarr; Web Service**).
+2. **Environment:** `Python 3`
+3. **Region:** `Singapore` (or region closest to your users)
+4. **Build Command:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+5. **Start Command:**
+   ```bash
+   uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+   ```
+6. **Environment Variables:**
+   - Add `GROQ_API_KEY` = `gsk_your_groq_api_key_here`
+7. Click **Create Web Service**. Render builds the service and exposes it over HTTPS (e.g., `https://voxmetrics-z3wt.onrender.com`).
 
 ---
 
@@ -194,29 +270,40 @@ VoxMetrics can be deployed directly to [Render](https://render.com/) as a Python
 
 ```
 VoxMetrics/
-├── main.py              # FastAPI application, Groq pipelines, guardrails & routes
-├── database.py          # SQLite schema, initial inventory seed, database helpers
-├── requirements.txt     # Python production dependencies
-├── .env                 # Local API credentials (not committed to VCS)
-├── .env.example         # Example environment template
-├── voxmetrics.db        # SQLite database file (created on initialization)
-├── README.md            # Comprehensive project documentation
-└── static/
-    ├── index.html       # Kirana dashboard layout and response components
-    ├── style.css        # Clean UI styling, recording animations & button states
-    └── app.js           # AudioContext PCM recording, WAV encoding, Chart.js handler
+├── .env.example              # Example environment configuration
+├── .gitignore                # Git ignore patterns
+├── README.md                 # Judge-ready project documentation (this file)
+├── PROJECT_SUMMARY.md        # Technical reference & 2-minute demo video script
+├── requirements.txt          # Python production dependencies
+├── backend/
+│   ├── __init__.py           # Package marker
+│   ├── main.py               # FastAPI routes, auth middleware, and error handlers
+│   ├── database.py           # SQLite schema, multi-tenant helpers, authorizer firewall
+│   └── ai_pipeline.py        # Groq Whisper, LLM fallback, Kirana unit engine, gTTS
+├── data/
+│   └── voxmetrics.db         # Persistent SQLite database (auto-generated)
+├── frontend/
+│   ├── index.html            # Inventory & Profit Analytics Dashboard (/)
+│   ├── khata.html            # Voice Udhaar Khata & Activity Log (/khata)
+│   ├── app.js                # Web Audio API recording, auth flow, Chart.js, WhatsApp links
+│   └── style.css             # Responsive styling, mic animations, and counter dark theme
+└── tests/
+    ├── test_khata.py             # Unit tests for Udhaar Khata & customer guardrails
+    ├── test_kirana_quantities.py # Unit tests for wholesale/fractional Kirana units
+    └── test_regional_pipeline.py  # Unit tests for multilingual pipeline & translations
 ```
 
 ---
 
-## 🔒 Security & Safe Operation
+## 🔒 Security & Guardrails Summary
 
-- **Read-Only Authorizer on Queries:** Analytic `SELECT` commands run under an isolated SQLite authorizer callback that restricts execution solely to specific inventory columns.
-- **Negative Balance Prevention:** Sales commands verify `quantity >= requested_amount` before performing decrements, rejecting overselling attempts with a grounded error message.
-- **Deterministic Number Verification:** Numbers returned by voice are computed and confirmed directly from SQLite records, preventing arithmetic hallucinations by the LLM.
+1. **SQL Authorizer Firewall:** Analytic queries run through a custom SQLite authorizer callback that restricts access to approved columns and strictly denies `DROP`, `DELETE`, `ALTER`, or `INSERT` operations.
+2. **Counter Lockout & Token Expiration:** 12-hour sliding window tokens with cross-tab instant revocation keep data safe when the owner leaves the counter.
+3. **Zero Arithmetic Hallucination:** LLM numbers are never trusted blindly; changes are committed through SQLite transactions, and spoken confirmations are derived from the actual database state (`before_qty` &rarr; `after_qty`).
+4. **Audio Quality Gates:** Front-end RMS metering, silence gating, and Whisper confidence scoring prevent accidental updates from background ambient bazaar chatter.
 
 ---
 
 ## 📄 License
 
-This project is licensed under the MIT License — open-source for hackathons, developers, and Kirana stores across India.
+This project is licensed under the **MIT License** — open-source for hackathons, developers, and Kirana store owners across India.
