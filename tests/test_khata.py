@@ -87,10 +87,11 @@ class KhataTests(unittest.TestCase):
             self.assertEqual(client.post("/api/auth/register", json=registration).status_code, 400)
             client.headers["Authorization"] = "Bearer " + token
             snapshot = client.get("/api/inventory").json()
-            self.assertEqual(len(snapshot["inventory"]), 8)
+            self.assertEqual(snapshot["inventory"], [])
             self.assertEqual(snapshot["khata"], [])
             shop_id = db.find_shop(credentials["phone"])["id"]
             self.assertNotEqual(db.find_shop(credentials["phone"])["password_hash"], credentials["password"])
+            db.create_inventory_item(shop_id, "rice", 80, "kg", 55)
             db.update_inventory_batch([("rice", 3, "SELL"), ("rice", 67, "UPDATE_PRICE")], shop_id=shop_id)
             query = "SELECT item_name, quantity FROM inventory WHERE item_name='rice'"
             self.assertEqual(db.execute_analytics_query(query, shop_id)[0]["value"], 77)

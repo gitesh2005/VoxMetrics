@@ -43,11 +43,9 @@ class MultiTenantIsolationTests(unittest.TestCase):
         shop_id = db.register_shop("9998887770", "Pooja Provision Store", "pass123")
         self.assertGreater(shop_id, 1)
 
-        # 1. Clean starter inventory with units_sold == 0
+        # 1. Clean empty inventory for new shop
         inv = db.get_inventory(shop_id)
-        self.assertEqual(len(inv), len(db.SEED_INVENTORY))
-        for row in inv:
-            self.assertEqual(row["units_sold"], 0, f"Item {row['item_name']} had units_sold != 0")
+        self.assertEqual(inv, [])
 
         # 2. khata_ledger completely empty
         khata = db.get_khata_ledger(shop_id)
@@ -113,17 +111,16 @@ class MultiTenantIsolationTests(unittest.TestCase):
         self.assertEqual(len(db.get_khata_ledger(shop3_id)), 0)
         self.assertEqual(len(db.get_khata_ledger(1)), 3)
 
-        # Mutate inventory in Shop 2: sell 10 sugar
+        # Add item and mutate inventory in Shop 2: create 100 sugar, then sell 10 sugar
+        db.create_inventory_item(shop2_id, "sugar", 100, "kg", 45)
         db.update_inventory(shop2_id, "sugar", 10, is_sale=True)
         s2_sugar = next(r for r in db.get_inventory(shop2_id) if r["item_name"] == "sugar")
         self.assertEqual(s2_sugar["quantity"], 90)
         self.assertEqual(s2_sugar["units_sold"], 10)
 
-        # Verify Shop 1 sugar and Shop 3 sugar untouched
+        # Verify Shop 1 sugar and Shop 3 inventory untouched
         s1_sugar = next(r for r in db.get_inventory(1) if r["item_name"] == "sugar")
-        s3_sugar = next(r for r in db.get_inventory(shop3_id) if r["item_name"] == "sugar")
-        self.assertEqual(s3_sugar["quantity"], 100)
-        self.assertEqual(s3_sugar["units_sold"], 0)
+        self.assertEqual(db.get_inventory(shop3_id), [])
         self.assertEqual(s1_sugar["quantity"], 100)
         self.assertEqual(s1_sugar["units_sold"], 60)
 
@@ -132,7 +129,7 @@ class MultiTenantIsolationTests(unittest.TestCase):
         chart_s3 = db.run_analytics_query("SELECT item_name AS label, units_sold AS value FROM inventory WHERE item_name='sugar'", shop3_id)
         chart_s1 = db.run_analytics_query("SELECT item_name AS label, units_sold AS value FROM inventory WHERE item_name='sugar'", 1)
         self.assertEqual(chart_s2[0]["value"], 10)
-        self.assertEqual(chart_s3[0]["value"], 0)
+        self.assertEqual(chart_s3, [])
         self.assertEqual(chart_s1[0]["value"], 60)
 
         # Delete customer cross-tenant protection
@@ -171,11 +168,10 @@ class MultiTenantIsolationTests(unittest.TestCase):
             self.assertEqual(inv_res.status_code, 200)
             data = inv_res.json()
             self.assertEqual(data["shop_name"], "Modern Kirana")
+            self.assertEqual(data["inventory"], [])
             self.assertEqual(data["khata"], [])
             self.assertEqual(len(data["logs"]), 1)
             self.assertEqual(data["logs"][0]["action_type"], "[AUTH]")
-            for item in data["inventory"]:
-                self.assertEqual(item["units_sold"], 0)
 
             # Query inventory with demo store's token
             client.headers["Authorization"] = f"Bearer {demo_token}"

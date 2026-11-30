@@ -395,6 +395,12 @@ async function sendAudioBlob(blob) {
 function renderTable(data) {
   const tbody = document.getElementById("invBody");
   if (!tbody) return;
+  if (!data || !data.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty" style="text-align: center; padding: 2rem 1rem; color: #64748b;">No items yet — speak or type '5 kilo chawal 60 rupaye mein add karo' to add your first item</td></tr>`;
+    const hint = document.getElementById("lastUpdated");
+    if (hint) hint.textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
+    return;
+  }
   tbody.innerHTML = data.map(row => `
     <tr id="row-${escHtml(row.item).replace(/"/g, "&quot;")}">
       <td>${escHtml(capitalise(row.item))}</td>
@@ -409,7 +415,7 @@ function renderTable(data) {
 }
 
 /** Render/update Chart.js bar chart */
-function renderChart(data, chartData) {
+function renderChart(data = [], chartData) {
   const canvas = document.getElementById("profitChart");
   if (!canvas) return;
   const analytics = Array.isArray(chartData);
@@ -423,19 +429,24 @@ function renderChart(data, chartData) {
     return;
   }
 
-  const labels = analytics ? chartData.map(r => r.label) : data.map(r => capitalise(r.item));
-  const values = analytics ? chartData.map(r => r.value) : data.map(r => r.price * r.units_sold);
+  const safeData = Array.isArray(data) ? data : [];
+  const labels = analytics ? chartData.map(r => r.label) : safeData.map(r => capitalise(r.item));
+  const values = analytics ? chartData.map(r => r.value) : safeData.map(r => (Number(r.price) || 0) * (Number(r.units_sold) || 0));
   const series = analytics ? "Value" : "Profit (₹)";
-  const format = v => (analytics ? "" : "₹") + v.toLocaleString("en-IN");
+  const format = v => (analytics ? "" : "₹") + (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("en-IN") : "0");
 
   const ctx = canvas.getContext("2d");
 
   if (profitChart) {
     profitChart.data.labels             = labels;
     profitChart.data.datasets[0].data   = values;
-    profitChart.data.datasets[0].label = series;
-    profitChart.options.scales.y.ticks.callback = format;
-    profitChart.options.plugins.tooltip.callbacks.label = ctx => format(ctx.parsed.y);
+    profitChart.data.datasets[0].label  = series;
+    if (profitChart.options?.scales?.y?.ticks) {
+      profitChart.options.scales.y.ticks.callback = format;
+    }
+    if (profitChart.options?.plugins?.tooltip?.callbacks) {
+      profitChart.options.plugins.tooltip.callbacks.label = ctx => format(ctx.parsed.y);
+    }
     profitChart.update("active");
     return;
   }

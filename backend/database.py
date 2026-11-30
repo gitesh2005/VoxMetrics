@@ -53,15 +53,11 @@ def seed_new_shop(shop_id: int, db=None):
             conn.execute("BEGIN IMMEDIATE")
             seed_new_shop(shop_id, conn)
         return
-    if not db.execute("SELECT 1 FROM inventory WHERE shop_id=? LIMIT 1", (shop_id,)).fetchone():
-        if shop_id == 1:
-            rows = [(shop_id, *row) for row in SEED_INVENTORY]
-        else:
-            rows = [(shop_id, name, qty, unit, price, 0) for name, qty, unit, price, _ in SEED_INVENTORY]
+    if shop_id == 1 and not db.execute("SELECT 1 FROM inventory WHERE shop_id=1 LIMIT 1").fetchone():
         db.executemany("""
             INSERT INTO inventory(shop_id,item_name,quantity,unit,price_per_unit,units_sold)
             VALUES (?,?,?,?,?,?)
-        """, rows)
+        """, [(1, *row) for row in SEED_INVENTORY])
     if not db.execute("SELECT 1 FROM activity_logs WHERE shop_id=? LIMIT 1", (shop_id,)).fetchone():
         action = "WELCOME" if shop_id == 1 else "[AUTH]"
         _log_activity(db, action, "Welcome to VoxMetrics. Your shop ledger is ready.", "", shop_id)
