@@ -272,6 +272,56 @@ def delete_khata_customer(shop_id: int, khata_id: int) -> dict | None:
         return customer_info
 
 
+def delete_khata_customer_by_name(
+    shop_id: int, customer_name: str, last4_digits: str, *, raw_command: str = ""
+) -> dict | None:
+    name = " ".join(unicodedata.normalize("NFC", customer_name or "").split())
+    if not name or not re.fullmatch(r"[0-9]{4}", last4_digits or ""):
+        return None
+    key = f"{name.casefold()}:{last4_digits}"
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT id, customer_name, last4_digits, balance FROM khata_ledger WHERE shop_id=? AND customer_key=?",
+            (shop_id, key),
+        ).fetchone()
+        if not row:
+            return None
+        customer_info = dict(row)
+        db.execute("DELETE FROM khata_ledger WHERE id=? AND shop_id=?", (customer_info["id"], shop_id))
+        _log_activity(
+            db,
+            "KHATA",
+            f"Removed customer {customer_info['customer_name']} - {customer_info['last4_digits']} from khata",
+            raw_command,
+            shop_id,
+        )
+        return customer_info
+
+
+def delete_inventory_item(shop_id: int, item_name: str, *, raw_command: str = "") -> dict | None:
+    target = " ".join(unicodedata.normalize("NFC", item_name or "").split())
+    if not target:
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "_", target.lower()).strip("_")
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT id, item_name, quantity, unit, price_per_unit FROM inventory "
+            "WHERE shop_id=? AND (LOWER(item_name)=LOWER(?) OR LOWER(item_name)=LOWER(?))",
+            (shop_id, target, slug),
+        ).fetchone()
+        if not row:
+            return None
+        item_info = dict(row)
+        db.execute("DELETE FROM inventory WHERE id=? AND shop_id=?", (item_info["id"], shop_id))
+        display = " ".join(part.capitalize() for part in item_info["item_name"].replace("_", " ").split())
+        _log_activity(db, "STOCK", f"Removed item {display} from inventory", raw_command, shop_id)
+        return item_info
+
+
 def get_inventory(shop_id: int) -> list[dict]:
     """Return all inventory rows ordered by id for a given shop."""
     with closing(sqlite3.connect(DB_PATH)) as connection:

@@ -145,7 +145,7 @@
     <section class="card voice-card">
       <div class="card-header">
         <h2 class="card-title">Voice Control</h2>
-        <span class="card-hint">Speak or type in English, an Indian language, or a mix</span>
+        <span class="card-hint">Speak or type in English, Hindi, or Hinglish</span>
       </div>
 
       <!-- Mic Button -->
@@ -170,20 +170,19 @@
           type="text"
           id="textInput"
           class="text-input"
-          placeholder="Type a command… e.g. Add 4 kg sugar"
+          placeholder="Type a command… e.g. Add 10 kg Sugar"
           autocomplete="off"
         />
         <button class="send-btn" id="sendBtn">Send</button>
       </div>
 
-      <!-- Quick Demo Pills -->
-      <div class="pills-row">
+      <!-- Fixed Command Cheat-Sheet -->
+      <div class="pills-row command-cheatsheet" aria-label="Fixed command templates">
         <span class="pills-label">Try:</span>
-        <button class="pill" data-cmd="10 packet mattha add karo">10 packet mattha add karo</button>
-        <button class="pill" data-cmd="Innaki highest profit entha item?">Innaki highest profit entha item?</button>
-        <button class="pill" data-cmd="Add sugar">Add sugar</button>
-        <button class="pill" data-cmd="Ramesh 4521 ke naam 350 udhaar likho">Ramesh 4521 ke naam 350 udhaar likho</button>
-        <button class="pill pill--noise" data-cmd="asdfghj noise test">asdfghj noise test</button>
+        <button type="button" class="pill" data-cmd="Add 10 kg Sugar">Add 10 kg Sugar</button>
+        <button type="button" class="pill" data-cmd="Sell 2 L Milk">Sell 2 L Milk</button>
+        <button type="button" class="pill" data-cmd="New item Jaggery 50 kg price 60">New item Jaggery 50 kg price 60</button>
+        <button type="button" class="pill pill--remove" data-cmd="Remove item Jaggery">Remove item Jaggery</button>
       </div>
     </section>
 
@@ -243,7 +242,7 @@
   </main>
 
   <footer class="footer">
-    <span>VoxMetrics &copy; 2026 &mdash; Multilingual Voice Copilot for Kirana Stores</span>
+    <span>VoxMetrics &copy; 2026 &mdash; Hindi &amp; English Voice Copilot for Kirana Stores</span>
   </footer>
 
   <!-- Eye-toggle for password visibility (auth card only, no app.js changes needed) -->

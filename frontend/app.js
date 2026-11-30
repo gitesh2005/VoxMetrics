@@ -396,7 +396,7 @@ function renderTable(data) {
   const tbody = document.getElementById("invBody");
   if (!tbody) return;
   if (!data || !data.length) {
-    tbody.innerHTML = `<tr><td colspan="4" class="table-empty" style="text-align: center; padding: 2rem 1rem; color: #64748b;">No items yet — speak or type '5 kilo chawal 60 rupaye mein add karo' to add your first item</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty" style="text-align: center; padding: 2rem 1rem; color: #64748b;">No items yet — speak or type 'New item Rice 5 kg price 60' to add your first item</td></tr>`;
     const hint = document.getElementById("lastUpdated");
     if (hint) hint.textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
     return;

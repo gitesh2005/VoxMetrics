@@ -27,7 +27,7 @@ class RegionalPipelineTests(unittest.TestCase):
             self.assertIn(intent, messages[0]["content"])
 
     def test_voice_routes_and_english_retry(self):
-        for code, voice in {**pipeline.GTTS_LANG_MAP, "unlisted": "hi"}.items():
+        for code, voice in {**pipeline.GTTS_LANG_MAP, "hinglish": "hi", "unlisted": "hi"}.items():
             with self.subTest(code=code), patch("gtts.gTTS") as tts:
                 tts.return_value.write_to_fp.side_effect = lambda buf: buf.write(b"mp3")
                 self.assertEqual(pipeline.generate_tts_base64("reply", code),
@@ -38,10 +38,10 @@ class RegionalPipelineTests(unittest.TestCase):
             english = Mock()
             english.write_to_fp.side_effect = lambda buf: buf.write(b"ok")
             tts.side_effect = [ValueError("unsupported"), english]
-            self.assertTrue(pipeline.generate_tts_base64("reply", "or"))
-            self.assertEqual([c.kwargs["lang"] for c in tts.call_args_list], ["bn", "en"])
+            self.assertTrue(pipeline.generate_tts_base64("reply", "hi"))
+            self.assertEqual([c.kwargs["lang"] for c in tts.call_args_list], ["hi", "en"])
             tts.side_effect = OSError("offline")
-            self.assertEqual(pipeline.generate_tts_base64("reply", "mai"), "")
+            self.assertEqual(pipeline.generate_tts_base64("reply", "hi"), "")
 
     def test_whisper_autodetection_and_noise_gate(self):
         with (patch.object(pipeline, "client") as groq,
@@ -56,17 +56,17 @@ class RegionalPipelineTests(unittest.TestCase):
             transcribe.assert_called_once_with(
                 model="whisper-large-v3", file=("test.wav", b"audio", "audio/wav"),
                 response_format="verbose_json", temperature=0.0,
-                prompt="बिक गई, बिक गया, बिक गए, बेच दिया, आया है, आई है, दूध, दही, मट्ठा, चीनी, तेल, चावल, आटा, दाल, नमक, पीपा, बोरी, उधार, जमा",
+                prompt=pipeline.WHISPER_PROMPT,
             )
 
-    def test_gujarati_sale_uses_quoted_verb_and_localized_database_result(self):
-        transcript = "૨ કિલો ખાંડ વેચી"
+    def test_hindi_sale_uses_quoted_verb_and_localized_database_result(self):
+        transcript = "2 किलो चीनी बेच दी"
         decision = pipeline.Decision(
-            detected_lang="gu", intent="INVENTORY_UPDATE",
-            items=[pipeline.CommandItem(action="SELL", item_name="khand", quantity=2,
-                                        source_name="ખાંડ", action_words="વેચી", source_clause=transcript)],
+            detected_lang="hi", intent="INVENTORY_UPDATE",
+            items=[pipeline.CommandItem(action="SELL", item_name="cheeni", quantity=2,
+                                        source_name="चीनी", action_words="बेच दी", source_clause=transcript)],
         )
-        translated = "ખાંડનો સ્ટોક બદલાયો (-2 કિલો)."
+        translated = "चीनी का स्टॉक अपडेट हुआ (-2 किलो)."
         def response(content):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
@@ -79,25 +79,26 @@ class RegionalPipelineTests(unittest.TestCase):
               ]) as write):
             result = pipeline.run_ai_pipeline(transcript, shop_id=1)
             self.assertEqual(result["reply_local"], translated)
-            self.assertEqual(result["detected_lang"], "gu")
-            self.assertEqual(write.call_args.args[0], [pipeline.InventoryWrite("sugar", 2, "SELL")])
+            self.assertEqual(result["detected_lang"], "hi")
+            self.assertEqual(write.call_args.args[0], [pipeline.InventoryWrite("sugar", 2.0, "SELL", "kg")])
 
     def test_regional_creation_requires_quoted_action_and_distinct_amounts(self):
-        clause = "૫ કિલો હળદર ૮૦ રૂપિયે ઉમેરો"
+        clause = "5 किलो हल्दी 80 रुपये में रखो"
         item = pipeline.CommandItem(
-            action="CREATE_ITEM", item_name="turmeric", quantity=5, price_per_unit=80,
-            unit="kg", source_name="હળદર", action_words="ઉમેરો", source_clause=clause,
+            action="CREATE_ITEM", item_name="Turmeric", quantity=5, price_per_unit=80,
+            unit="kg", source_name="हल्दी", action_words="रखो", source_clause=clause,
         )
         self.assertTrue(pipeline._creation_stated(item, clause))
         item.action_words = "missing verb"
         self.assertFalse(pipeline._creation_stated(item, clause))
-        item.action_words = "ઉમેરો"
+        item.action_words = "रखो"
         item.price_per_unit = 5
         self.assertFalse(pipeline._creation_stated(item, clause))
 
-    def test_two_letter_routing_for_dialects(self):
-        for code, route in {"kok": "mr", "raj": "hi", "mai": "hi", "tanglish": "ta",
-                            "kanglish": "kn", "or": "or", "ks": "ks"}.items():
+    def test_language_locked_to_hindi_and_english_only(self):
+        for code, route in {"en": "en", "english": "en", "hi": "hi", "hinglish": "hi",
+                            "ta": "hi", "te": "hi", "kn": "hi", "mr": "hi",
+                            "bn": "hi", "gu": "hi", "pa": "hi", "tanglish": "hi"}.items():
             with self.subTest(code=code):
                 decision = pipeline.Decision(detected_lang=code, intent="NOISE_ERROR")
                 self.assertEqual(decision.detected_lang, route)
@@ -200,16 +201,16 @@ class RegionalPipelineTests(unittest.TestCase):
         )
         with patch.object(pipeline, "update_inventory_batch") as write:
             write.return_value = [
-                pipeline.ProductChange(item_name="gud", before=0.0, after=100.0, unit="kg", price=50.0, created=True),
+                pipeline.ProductChange(item_name="jaggery", before=0.0, after=100.0, unit="kg", price=50.0, created=True),
             ]
             res = pipeline.execute_decision(decision, phrase, existing_items=["sugar", "milk"], shop_id=1)
             self.assertEqual(decision.intent, "INVENTORY_UPDATE")
             self.assertNotIn("Naya item add karne ke liye", res.grounded_reply)
-            self.assertIn("Gud", res.grounded_reply)
+            self.assertIn("Jaggery", res.grounded_reply)
             self.assertIn("100 kg", res.grounded_reply)
             self.assertIn("₹50/kg", res.grounded_reply)
             self.assertEqual(len(write.call_args.args[0]), 1)
-            self.assertEqual(write.call_args.args[0][0], pipeline.InventoryWrite("gud", 100.0, "CREATE_ITEM", "kg", 50.0))
+            self.assertEqual(write.call_args.args[0][0], pipeline.InventoryWrite("jaggery", 100.0, "CREATE_ITEM", "kg", 50.0))
 
     def test_unseeded_regional_grocery_items_without_aliases(self):
         # Verify unseeded items are not in ITEM_ALIASES

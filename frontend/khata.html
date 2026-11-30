@@ -41,7 +41,7 @@
     <section class="card voice-card">
       <div class="card-header">
         <h2 class="card-title">Voice Khata Assistant</h2>
-        <span class="card-hint">Speak or type customer credit, payment, or balance queries</span>
+        <span class="card-hint">Speak or type in English, Hindi, or Hinglish</span>
       </div>
 
       <!-- Mic Button -->
@@ -66,20 +66,18 @@
           type="text"
           id="textInput"
           class="text-input"
-          placeholder="Type a Khata command… e.g. Ramesh 4521 ke naam 350 udhaar likho"
+          placeholder="Type a Khata command… e.g. Ramesh 4521 jama 200"
           autocomplete="off"
         />
         <button class="send-btn" id="sendBtn">Send</button>
       </div>
 
-      <!-- Quick Demo Pills -->
-      <div class="pills-row">
+      <!-- Fixed Command Cheat-Sheet -->
+      <div class="pills-row command-cheatsheet" aria-label="Fixed khata command templates">
         <span class="pills-label">Try:</span>
-        <button class="pill" data-cmd="Ramesh 4521 ke naam 350 udhaar likho">Ramesh 4521 ke naam 350 udhaar likho</button>
-        <button class="pill" data-cmd="Rahul 7890 ki detail nikalo">Rahul 7890 ki detail nikalo</button>
-        <button class="pill" data-cmd="Suresh 1234 ka 200 jama karo">Suresh 1234 ka 200 jama karo</button>
-        <button class="pill" data-cmd="Khata me kitna baaki hai?">Khata me kitna baaki hai?</button>
-        <button class="pill pill--noise" data-cmd="asdfghj noise test">asdfghj noise test</button>
+        <button type="button" class="pill" data-cmd="Vikram 9812345678 udhaar 500">Vikram 9812345678 udhaar 500</button>
+        <button type="button" class="pill" data-cmd="Ramesh 4521 jama 200">Ramesh 4521 jama 200</button>
+        <button type="button" class="pill pill--remove" data-cmd="Remove customer Ramesh 4521">Remove customer Ramesh 4521</button>
       </div>
     </section>
 
@@ -120,7 +118,7 @@
   </main>
 
   <footer class="footer">
-    <span>VoxMetrics &copy; 2026 &mdash; Multilingual Voice Copilot for Kirana Stores</span>
+    <span>VoxMetrics &copy; 2026 &mdash; Hindi &amp; English Voice Copilot for Kirana Stores</span>
   </footer>
 
   <script src="./app.js?v=5"></script>

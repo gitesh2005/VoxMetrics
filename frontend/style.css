@@ -320,13 +320,15 @@ body {
   color: #0369A1;
 }
 
-.pill--noise {
+.pill--noise,
+.pill--remove {
   border-color: #FECACA;
   background: #FFF5F5;
   color: #991B1B;
 }
 
-.pill--noise:hover {
+.pill--noise:hover,
+.pill--remove:hover {
   background: #FEE2E2;
   border-color: #F87171;
   color: #991B1B;

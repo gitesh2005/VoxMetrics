@@ -1,0 +1,222 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend import ai_pipeline as ai, database as db, main
+
+
+class FixedCommandsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        folder = Path(self.temp_dir.name)
+        self.patch_data = patch.object(db, "DATA_DIR", folder)
+        self.patch_db = patch.object(db, "DB_PATH", folder / "test_fixed.db")
+        self.patch_data.start()
+        self.patch_db.start()
+        db.init_db()
+
+    def tearDown(self):
+        self.patch_db.stop()
+        self.patch_data.stop()
+        self.temp_dir.cleanup()
+
+    def test_language_locked_strictly_to_hindi_and_english(self):
+        self.assertEqual(ai.GTTS_LANG_MAP, {"hi": "hi", "en": "en"})
+        self.assertEqual(set(ai.ACTION_VERBS), {"hi", "en"})
+        self.assertEqual(set(ai.NEW_ITEM_PROMPTS), {"hi", "en"})
+        self.assertEqual(set(ai.NEW_CUSTOMER_PHONE_PROMPTS), {"hi", "en"})
+        for banned in ("tanglish", "kanglish", "Kannada", "Tamil", "Telugu", "Gujarati", "Bengali", "Marathi", "Malayalam", "Odia"):
+            self.assertNotIn(banned, ai.SYSTEM_PROMPT)
+        for code in ("ta", "te", "kn", "bn", "mr", "gu", "pa", "ml", "or", "ur", "tanglish", "kanglish"):
+            self.assertEqual(ai.Decision(detected_lang=code, intent="NOISE_ERROR").detected_lang, "hi")
+        self.assertEqual(ai.Decision(detected_lang="en", intent="NOISE_ERROR").detected_lang, "en")
+
+    def test_title_case_item_normalization(self):
+        cases = {
+            "cheeni": "Sugar",
+            "चीनी": "Sugar",
+            "dahi": "Curd",
+            "dhai": "Curd",
+            "mattha": "Curd",
+            "दही": "Curd",
+            "मट्ठा": "Curd",
+            "doodh": "Milk",
+            "दूध": "Milk",
+            "tel": "Oil",
+            "तेल": "Oil",
+            "chawal": "Rice",
+            "चावल": "Rice",
+            "namak": "Salt",
+            "नमक": "Salt",
+            "gud": "Jaggery",
+            "गुड़": "Jaggery",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(ai.normalize_item_name(raw), expected)
+
+    def test_fixed_stock_add_and_sell_deterministic_without_llm(self):
+        with patch.object(ai, "client", None):
+            # 1. English ADD
+            res = ai.run_ai_pipeline("Add 10 kg Sugar", shop_id=1)
+            self.assertEqual(res["detected_lang"], "en")
+            self.assertEqual(res["intent"], "INVENTORY_UPDATE")
+            sugar = next(r for r in res["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual(sugar["quantity"], 110.0)
+            self.assertIn("Sugar (+10 kg)", res["reply_local"])
+
+            # 2. Hinglish ADD with cheeni -> Sugar
+            res = ai.run_ai_pipeline("10 kilo cheeni add karo", shop_id=1)
+            self.assertEqual(res["detected_lang"], "hi")
+            sugar = next(r for r in res["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual(sugar["quantity"], 120.0)
+            self.assertIn("Sugar (+10 kg)", res["reply_local"])
+
+            # 3. Hinglish ADD with dhai (Curd, NOT 2.5 fraction!)
+            res = ai.run_ai_pipeline("10 packet dhai add karo", shop_id=1)
+            self.assertEqual(res["detected_lang"], "hi")
+            curd = next(r for r in res["inventory"] if r["item_name"] == "curd")
+            self.assertEqual(curd["quantity"], 70.0)
+            self.assertIn("Curd (+10 packets)", res["reply_local"])
+
+            # 4. English SELL
+            res = ai.run_ai_pipeline("Sell 2 L Milk", shop_id=1)
+            self.assertEqual(res["detected_lang"], "en")
+            milk = next(r for r in res["inventory"] if r["item_name"] == "milk")
+            self.assertEqual(milk["quantity"], 58.0)
+            self.assertEqual(milk["units_sold"], 52.0)
+            self.assertIn("Milk (-2 L)", res["reply_local"])
+
+            # 5. Hinglish SELL 500 gram cheeni bik gaya -> -0.5 kg Sugar
+            res = ai.run_ai_pipeline("500 gram cheeni bik gaya", shop_id=1)
+            self.assertEqual(res["detected_lang"], "hi")
+            sugar = next(r for r in res["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual(sugar["quantity"], 119.5)
+            self.assertEqual(sugar["units_sold"], 60.5)
+            self.assertIn("Sugar (-0.5 kg)", res["reply_local"])
+
+    def test_fixed_new_item_create_upsert_and_remove_item(self):
+        shop2 = db.register_shop("9444444444", "Shop Two", "pass123")
+        db.create_inventory_item(shop2, "jaggery", 20, "kg", 55)
+
+        with patch.object(ai, "client", None):
+            # 1. Create Jaggery in shop 1
+            res = ai.run_ai_pipeline("New item Jaggery 50 kg price 60", shop_id=1)
+            self.assertEqual(res["detected_lang"], "en")
+            self.assertEqual(res["intent"], "INVENTORY_UPDATE")
+            jaggery = next(r for r in res["inventory"] if r["item_name"] == "jaggery")
+            self.assertEqual((jaggery["quantity"], jaggery["unit"], jaggery["price"]), (50.0, "kg", 60.0))
+            self.assertIn("New item Jaggery", res["reply_local"])
+
+            # 2. Upsert Jaggery in shop 1
+            res_up = ai.run_ai_pipeline("New item Jaggery 10 kg price 65", shop_id=1)
+            jaggery = next(r for r in res_up["inventory"] if r["item_name"] == "jaggery")
+            self.assertEqual((jaggery["quantity"], jaggery["price"]), (60.0, 65.0))
+
+            # 3. Hinglish New item Haldi -> Turmeric
+            res_h = ai.run_ai_pipeline("Naya item Haldi 5 kilo rate 80", shop_id=1)
+            self.assertEqual(res_h["detected_lang"], "hi")
+            turmeric = next(r for r in res_h["inventory"] if r["item_name"] == "turmeric")
+            self.assertEqual((turmeric["quantity"], turmeric["unit"], turmeric["price"]), (5.0, "kg", 80.0))
+            self.assertIn("Turmeric", res_h["reply_local"])
+
+            # 4. Remove item Jaggery from shop 1 (logs STOCK, leaves shop 2 untouched)
+            res_del = ai.run_ai_pipeline("Remove item Jaggery", shop_id=1)
+            self.assertEqual(res_del["detected_lang"], "en")
+            self.assertEqual(res_del["intent"], "INVENTORY_REMOVE")
+            self.assertFalse(any(r["item_name"] == "jaggery" for r in res_del["inventory"]))
+            self.assertIn("Removed Jaggery from inventory", res_del["reply_local"])
+            logs = db.get_recent_logs(shop_id=1)
+            self.assertEqual(logs[0]["action_type"], "STOCK")
+            self.assertIn("Removed item Jaggery", logs[0]["summary"])
+            self.assertEqual(len(db.get_inventory(shop2)), 1)
+
+            # 5. Hinglish remove item: haldi hatao
+            res_del_hi = ai.run_ai_pipeline("haldi hatao", shop_id=1)
+            self.assertEqual(res_del_hi["detected_lang"], "hi")
+            self.assertEqual(res_del_hi["intent"], "INVENTORY_REMOVE")
+            self.assertFalse(any(r["item_name"] == "turmeric" for r in res_del_hi["inventory"]))
+            self.assertEqual(db.get_recent_logs(shop_id=1)[0]["action_type"], "STOCK")
+
+            # 6. Removing non-existent item returns INCOMPLETE_INPUT without deleting
+            res_missing = ai.run_ai_pipeline("Remove item Jaggery", shop_id=1)
+            self.assertEqual(res_missing["intent"], "INCOMPLETE_INPUT")
+            self.assertIn("not in the inventory", res_missing["reply_local"])
+
+    def test_fixed_khata_udhaar_jama_and_remove_customer(self):
+        shop2 = db.register_shop("9555555555", "Shop Two", "pass123")
+        db.update_khata("Ramesh", "4521", 100, "UDHAAR", customer_phone="9811124521", shop_id=shop2)
+
+        with patch.object(ai, "client", None):
+            # 1. Onboard Vikram with 10-digit phone + udhaar 500
+            res = ai.run_ai_pipeline("Vikram 9812345678 udhaar 500", shop_id=1)
+            self.assertEqual(res["detected_lang"], "hi")
+            self.assertEqual(res["intent"], "KHATA_UPDATE")
+            vikram = db.get_customer(1, "Vikram", "5678")
+            self.assertIsNotNone(vikram)
+            self.assertEqual((vikram["customer_phone"], vikram["balance"]), ("9812345678", 500.0))
+            self.assertEqual(db.get_recent_logs(shop_id=1)[0]["action_type"], "UDHAAR")
+
+            # 2. Ramesh 4521 jama 200 (seeded balance 450 -> 250)
+            res_jama = ai.run_ai_pipeline("Ramesh 4521 jama 200", shop_id=1)
+            self.assertEqual(res_jama["intent"], "KHATA_UPDATE")
+            self.assertEqual(db.get_customer(1, "Ramesh", "4521")["balance"], 250.0)
+            self.assertEqual(db.get_recent_logs(shop_id=1)[0]["action_type"], "JAMA")
+
+            # 3. Remove customer Ramesh 4521 (deletes from shop 1, logs KHATA, leaves shop 2 untouched)
+            res_del = ai.run_ai_pipeline("Remove customer Ramesh 4521", shop_id=1)
+            self.assertEqual(res_del["detected_lang"], "en")
+            self.assertEqual(res_del["intent"], "CUSTOMER_REMOVE")
+            self.assertIsNone(db.get_customer(1, "Ramesh", "4521"))
+            self.assertIn("Removed customer Ramesh - 4521", res_del["reply_local"])
+            self.assertEqual(db.get_recent_logs(shop_id=1)[0]["action_type"], "KHATA")
+            self.assertIsNotNone(db.get_customer(shop2, "Ramesh", "4521"))
+
+            # 4. Hinglish remove customer: Vikram 5678 hatao
+            res_del_hi = ai.run_ai_pipeline("Vikram 5678 hatao", shop_id=1)
+            self.assertEqual(res_del_hi["detected_lang"], "hi")
+            self.assertEqual(res_del_hi["intent"], "CUSTOMER_REMOVE")
+            self.assertIsNone(db.get_customer(1, "Vikram", "5678"))
+            self.assertEqual(db.get_recent_logs(shop_id=1)[0]["action_type"], "KHATA")
+
+    def test_api_process_command_executes_all_ui_cheatsheet_chips(self):
+        with (TestClient(main.app) as client,
+              patch.object(ai, "client", None),
+              patch.object(main, "generate_tts_base64", return_value="audio")):
+            token = client.post("/api/auth/login", json={"phone": "9876543210", "password": "1234"}).json()["token"]
+            client.headers["Authorization"] = f"Bearer {token}"
+
+            for cmd in (
+                "Add 10 kg Sugar",
+                "Sell 2 L Milk",
+                "New item Jaggery 50 kg price 60",
+                "Remove item Jaggery",
+                "Vikram 9812345678 udhaar 500",
+                "Ramesh 4521 jama 200",
+                "Remove customer Ramesh 4521",
+            ):
+                with self.subTest(cmd=cmd):
+                    resp = client.post("/api/process-command", json={"transcript": cmd})
+                    self.assertEqual(resp.status_code, 200)
+                    body = resp.json()
+                    self.assertNotIn(body["intent"], {"NOISE_ERROR", "INCOMPLETE_INPUT"})
+
+    def test_frontend_command_cheatsheet_chips(self):
+        root = Path(__file__).resolve().parent.parent / "frontend"
+        index_html = (root / "index.html").read_text(encoding="utf-8")
+        khata_html = (root / "khata.html").read_text(encoding="utf-8")
+
+        for chip in ("Add 10 kg Sugar", "Sell 2 L Milk", "New item Jaggery 50 kg price 60", "Remove item Jaggery"):
+            self.assertIn(f'data-cmd="{chip}"', index_html)
+        self.assertNotIn("Innaki highest profit entha item?", index_html)
+
+        for chip in ("Vikram 9812345678 udhaar 500", "Ramesh 4521 jama 200", "Remove customer Ramesh 4521"):
+            self.assertIn(f'data-cmd="{chip}"', khata_html)
+        self.assertNotIn("Rahul 7890 ki detail nikalo", khata_html)
+
+
+if __name__ == "__main__":
+    unittest.main()

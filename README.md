@@ -1,8 +1,9 @@
 # VoxMetrics 🎙️
 
-**Multilingual, Voice-First AI Copilot & Counter Assistant for Indian Kirana Stores**
+**Voice-First AI Copilot & Counter Assistant for Indian Kirana Stores** *(Working Prototype: Hindi, Hinglish & English)*
 
 [![Live App](https://img.shields.io/badge/Live%20App-voxmetrics--z3wt.onrender.com-success?style=for-the-badge&logo=render)](https://voxmetrics-z3wt.onrender.com)
+[![Languages](https://img.shields.io/badge/Live%20Languages-Hindi%20%7C%20Hinglish%20%7C%20English-blue?style=for-the-badge)](https://voxmetrics-z3wt.onrender.com)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165.0-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Groq](https://img.shields.io/badge/Groq-Whisper%20Large%20v3%20%7C%20LLM-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com/)
 [![SQLite3](https://img.shields.io/badge/SQLite3-Authorizer%20Firewall-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
@@ -43,7 +44,7 @@ India is home to over **12 million Kirana stores** (local mom-and-pop grocery sh
 
 ## 💡 The Solution: VoxMetrics
 
-**VoxMetrics** is a zero-typing, voice-first intelligent assistant that transforms natural spoken speech into validated, parameterized SQLite transactions, dynamic Chart.js visualizations, and localized voice responses.
+**VoxMetrics** is currently a **working prototype supporting Hindi, Hinglish, and English**—a zero-typing, voice-first intelligent assistant that transforms natural spoken speech into validated, parameterized SQLite transactions, dynamic Chart.js visualizations, and localized voice responses. Support for **regional Indian languages (Marathi, Tamil, Telugu, Bengali, Kannada, Gujarati)** will be rolled out in upcoming updates.
 
 ```
 +══════════════════════════════════════════════════════════════════════════════════+
@@ -130,18 +131,20 @@ India is home to over **12 million Kirana stores** (local mom-and-pop grocery sh
   - Owner login issues a 12-hour cryptographically secure Bearer token (`secrets.token_urlsafe(32)`).
   - Pre-loaded demo store: **Phone `9876543210` / Password `1234`** (Gupta Kirana Store).
 
-### 2. Open-Vocabulary Multilingual Grocery Translation
-Unlike rigid legacy POS systems that depend on hardcoded dictionaries, VoxMetrics features **open-vocabulary zero-shot grocery translation**:
-- Automatically translates any spoken Hindi, Hinglish, or regional Indian grocery item into its standard English grocery catalog name in Title Case:
-  - `गुड` / `गुड़` / `gud` &rarr; **Jaggery** *(guaranteed grocery classification, never mistaken for the English adjective "good")*
-  - `चीनी` / `शक्कर` / `sakkarai` &rarr; **Sugar**
-  - `दही` / `मट्ठा` / `thayir` / `doi` &rarr; **Curd**
-  - `दूध` / `dudh` / `paal` &rarr; **Milk**
-  - `तेल` / `tel` / `nune` / `ennai` &rarr; **Oil**
-  - `हल्दी` &rarr; **Turmeric** | `जीरा` &rarr; **Cumin** | `धनिया` &rarr; **Coriander**
+### 2. Open-Vocabulary Hindi, Hinglish & English Grocery Translation
+Unlike rigid legacy POS systems that depend on hardcoded dictionaries, the current VoxMetrics prototype supports **Hindi, Hinglish, and English** with **open-vocabulary Hindi-to-English grocery item translation**:
+- Automatically translates spoken Hindi and Hinglish grocery items into standard English grocery catalog names in Title Case:
+  - `गुड़` / `गुड` / `gud` &rarr; **Jaggery** *(guaranteed grocery classification, never mistaken for the English adjective "good")*
+  - `चीनी` / `शक्कर` / `cheeni` &rarr; **Sugar**
+  - `दही` / `मट्ठा` / `dahi` / `mattha` &rarr; **Curd**
+  - `दूध` / `doodh` &rarr; **Milk**
+  - `तेल` / `tel` &rarr; **Oil**
+  - `चावल` / `chawal` &rarr; **Rice** | `नमक` / `namak` &rarr; **Salt**
+  - `हल्दी` / `haldi` &rarr; **Turmeric** | `जीरा` &rarr; **Cumin** | `धनिया` &rarr; **Coriander**
   - `बेसन` &rarr; **Gram Flour** | `सूजी` &rarr; **Semolina** | `पोहा` &rarr; **Flattened Rice**
   - `साबुन` &rarr; **Soap** | `मंजन` &rarr; **Toothpaste** | `चाय पत्ती` &rarr; **Tea**
 - Restocks new items automatically on the fly via `CREATE_ITEM` when quantity, unit, and selling price are spoken.
+- **Upcoming Language Expansion:** Regional Indian languages (**Marathi, Tamil, Telugu, Bengali, Kannada, Gujarati**) will be rolled out in upcoming updates.
 
 ### 3. Deterministic Kirana Wholesale & Fractional Conversions
 Regular expressions and mathematical multipliers ensure zero arithmetic hallucinations:
@@ -179,6 +182,15 @@ Regular expressions and mathematical multipliers ensure zero arithmetic hallucin
 
 ## 🗣️ Tested Sample Voice Commands
 
+### ⚡ Quick Fixed Commands (100% Deterministic — English, Hindi & Hinglish)
+
+| Action | English Command | Hinglish Command | Hindi Command | What It Does |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Add / New Item** | `Add 50 kg Jaggery price 60` *(or `Add 10 kg Sugar`)* | `50 kg Jaggery price 60 add karo` *(or `10 kg cheeni add karo`)* | `50 किलो गुड़ रेट 60 जोड़ो` *(या `10 किलो चीनी जोड़ो`)* | Adds stock to existing item, or auto-creates a new item if not in inventory. |
+| **2. Update (Sell / Rate)** | `Sell 2 L Milk` *(or `Sugar rate 50`)* | `2 L doodh bik gaya` *(or `Cheeni rate 50 karo`)* | `2 लीटर दूध बिक गया` *(या `चीनी रेट 50 करो`)* | Deducts sold stock or updates selling price immediately. |
+| **3. Remove / Delete** | `Remove item Jaggery` *(Khata: `Remove customer Ramesh 4521`)* | `Jaggery hatao` *(Khata: `Ramesh 4521 hatao`)* | `गुड़ हटाओ` *(खाता: `रमेश 4521 हटाओ`)* | Deletes the matching item from inventory or customer from Khata ledger. |
+| **4. Khata Udhaar / Jama** | `Vikram 9812345678 udhaar 500` *(Repeat: `Ramesh 4521 jama 200`)* | `Vikram 9812345678 udhaar 500` *(Repeat: `Ramesh 4521 jama 200`)* | `विक्रम 9812345678 उधार 500` *(जमा: `रमेश 4521 जमा 200`)* | Onboards new customer (10 digits) or updates existing customer credit/payment (last 4 digits). |
+
 | Category | Spoken Command | Detected Intent & Pipeline Action | Spoken & Visual Output |
 | :--- | :--- | :--- | :--- |
 | **Wholesale Restock** | *"10 packet mattha add karo aur 2 pipa tel aaya"* | `INVENTORY_UPDATE` &rarr; Resolves `curd` (+10 packets), converts `2 pipa tel` &rarr; +20 L `oil`. | *"Stock update ho gaya: Curd (+10 packets), Oil (+20 L (2 pipa), total stock 45 L)."* |
@@ -206,6 +218,18 @@ Regular expressions and mathematical multipliers ensure zero arithmetic hallucin
 | **Audio Processing** | Web Audio API | Browser Native | 16-bit uncompressed PCM WAV encoding @ 44.1/48 kHz, AnalyserNode RMS meter |
 | **Frontend UI** | HTML5 / CSS3 / Vanilla JS | ES6+ | Zero-framework responsive counter UI with multi-tab storage synchronization |
 | **Data Visualization** | [Chart.js](https://www.chartjs.org/) | `4.4.0` | Real-time animated bar charts for profit and analytics metrics |
+
+---
+
+## 🗺️ Roadmap & Upcoming Premium (Pro) Tier
+
+- **Next Language Updates:** Regional Indian dialects and voice packs (**Marathi, Tamil, Telugu, Bengali, Gujarati, Kannada**).
+- **Upcoming Premium (Pro) Features (₹49–₹99/month):**
+  - Automated scheduled WhatsApp payment reminders & bulk khata follow-ups
+  - Multi-staff / helper counter logins with role-based permissions
+  - Low-stock threshold voice & WhatsApp alerts
+  - One-click GST-ready monthly profit & ledger PDF/Excel reports
+  - Cloud backup & multi-branch store sync
 
 ---
 
