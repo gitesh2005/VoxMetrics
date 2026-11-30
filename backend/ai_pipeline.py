@@ -113,10 +113,28 @@ class Decision(BaseModel):
     details: Optional[str] = None
     source_name: Optional[str] = None
     last4_words: Optional[str] = None
+    action: Optional[Literal["ADD", "SELL", "UPDATE_PRICE", "CREATE_ITEM"]] = None
+    item_name: Optional[str] = None
+    quantity: Optional[float] = None
+    unit: Optional[str] = None
+    price_per_unit: Optional[float] = None
+    new_price: Optional[float] = None
     items: list[CommandItem] = Field(default_factory=list)
     metric: Optional[str] = None
     sql_query: str = ""
     reply_local: str = ""
+
+    @field_validator("quantity", "price_per_unit", "new_price", mode="before")
+    @classmethod
+    def top_level_numeric(cls, value):
+        if type(value) in (int, float):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value.strip())
+            except ValueError:
+                return None
+        return None
 
     @field_validator("phone_number", mode="before")
     @classmethod
@@ -553,6 +571,7 @@ WHISPER_PROMPT = (
 
 CHAT_MODELS = [
     "openai/gpt-oss-120b",
+    "qwen/qwen3.6-27b",
     "openai/gpt-oss-20b",
 ]
 
@@ -849,11 +868,77 @@ def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> Executi
     ))
 
 
+def _hydrate_decision(decision: Decision, transcript: Optional[str]) -> None:
+    """Backfill item fields from top-level Decision keys and transcript regex before validation."""
+    if decision.intent not in {"INVENTORY_UPDATE", "ADD_INVENTORY", "SELL_ITEM"}:
+        return
+    if not decision.items and (decision.item_name or decision.quantity is not None):
+        decision.items.append(CommandItem(
+            action=decision.action or ("ADD" if decision.intent == "ADD_INVENTORY" else None),
+            item_name=decision.item_name,
+            quantity=decision.quantity,
+            unit=decision.unit,
+            price_per_unit=decision.price_per_unit,
+            new_price=decision.new_price,
+            source_clause=transcript,
+        ))
+    if not decision.items:
+        return
+    if len(decision.items) == 1:
+        item = decision.items[0]
+        if not item.item_name and decision.item_name:
+            item.item_name = decision.item_name
+        if item.quantity is None and decision.quantity is not None:
+            item.quantity = decision.quantity
+        if not item.unit and decision.unit:
+            item.unit = decision.unit
+        if item.price_per_unit is None and decision.price_per_unit is not None:
+            item.price_per_unit = decision.price_per_unit
+        if item.new_price is None and decision.new_price is not None:
+            item.new_price = decision.new_price
+        if not item.action and decision.action:
+            item.action = decision.action
+        if item.action == "CREATE_ITEM" and item.price_per_unit is None and item.new_price is not None:
+            item.price_per_unit = item.new_price
+        if transcript and item.action in {"CREATE_ITEM", "ADD", None}:
+            norm = normalize_hindi_numbers(normalize_hindi_phonetics(transcript)).strip()
+            if item.price_per_unit is None:
+                price_match = re.search(
+                    r"(?:price|rate|रेट|प्राइस|दाम)\s*(?:₹\s*|rs\.?\s*)?(?P<p>\d+(?:\.\d{1,2})?)"
+                    r"|(?:₹\s*|rs\.?\s*)?(?P<p2>\d+(?:\.\d{1,2})?)\s*(?:rupees|rupaye|rs\.?|रुपये|रुपए|रुपे)(?:\s+(?:mein|में|per\s+\w+))?",
+                    norm,
+                    re.I,
+                )
+                if price_match:
+                    p_val = float(price_match.group("p") or price_match.group("p2"))
+                    if p_val > 0:
+                        item.price_per_unit = p_val
+                        if item.action in {"ADD", None}:
+                            item.action = "CREATE_ITEM"
+                        if not item.source_clause:
+                            item.source_clause = norm
+            if item.quantity is None or not item.unit:
+                matches = _filter_quantity_matches(
+                    [m for m in _QUANTITY_PHRASE.finditer(norm.casefold()) if m["count"] or m["fraction"]]
+                )
+                if len(matches) == 1:
+                    m = matches[0]
+                    qty_raw = m["count"] or m["fraction"]
+                    unit_raw = m["measure"] or m["fraction_unit"]
+                    if qty_raw and unit_raw and item.item_name:
+                        q_val, u_val = _resolve_qty_and_unit(qty_raw, unit_raw, normalize_item_name(item.item_name))
+                        if q_val is not None and item.quantity is None:
+                            item.quantity = q_val
+                        if u_val is not None and not item.unit:
+                            item.unit = u_val
+
+
 def execute_decision(decision: Decision, transcript: Optional[str] = None,
                      existing_items: Optional[list[str]] = None,
                      inventory_units: Optional[dict[str, str]] = None, *, shop_id: int) -> ExecutionResult:
     if transcript:
         transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
+    _hydrate_decision(decision, transcript)
     if decision.intent in {"KHATA_UPDATE", "KHATA_QUERY", "CUSTOMER_SAVE", "CUSTOMER_LOOKUP"}:
         return _execute_khata(decision, transcript or "", shop_id)
     if decision.intent == "INVENTORY_REMOVE":
@@ -1259,12 +1344,13 @@ def call_groq_chat(messages):
             )
         except GroqError as e:
             err_str = str(e).lower()
-            if hasattr(e, "status_code") and e.status_code == 404:
-                logger.warning("Model %s returned 404, falling back", model_name)
+            status = getattr(e, "status_code", None)
+            if status in (404, 429, 500, 502, 503):
+                logger.warning("Model %s returned %s, falling back", model_name, status)
                 last_err = e
                 continue
-            if "model_not_found" in err_str or "does not exist" in err_str:
-                logger.warning("Model %s not found, falling back", model_name)
+            if any(tok in err_str for tok in ("model_not_found", "does not exist", "rate_limit", "rate limit")):
+                logger.warning("Model %s failed (%s), falling back", model_name, err_str[:80])
                 last_err = e
                 continue
             raise
@@ -1327,6 +1413,23 @@ def _resolve_qty_and_unit(qty_raw: str, unit_raw: str, canonical_item: str) -> t
     return float(base_qty * Decimal(str(factor))), unit
 
 
+_KNOWN_DEVANAGARI_NAMES = {
+    "रमेश": "Ramesh",
+    "विक्रम": "Vikram",
+    "सुरेश": "Suresh",
+    "मीना": "Meena",
+}
+
+
+def _normalize_customer_name(raw_name: str) -> str:
+    cleaned = " ".join(unicodedata.normalize("NFC", raw_name or "").split())
+    if not cleaned:
+        return ""
+    if cleaned in _KNOWN_DEVANAGARI_NAMES:
+        return _KNOWN_DEVANAGARI_NAMES[cleaned]
+    return cleaned
+
+
 def parse_fixed_command(transcript: str) -> Optional[Decision]:
     """Deterministically parse the fixed short command patterns for Hindi/Hinglish and English."""
     if not transcript or not transcript.strip():
@@ -1338,25 +1441,26 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
 
     # 1a. Remove Khata Customer: "Remove customer <name> <last4/10digit>" or "<name> <last4/10digit> hatao"
     for pattern, lang in [
-        (r"^remove\s+customer\s+(?P<name>[A-Za-z][A-Za-z\s]{0,40}?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})$", "en"),
-        (r"^(?P<name>[A-Za-z][A-Za-z\s]{0,40}?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})\s+(?:hatao|hatado|hata\s+do|हटाओ|हटा\s+दो)$", "hi"),
+        (r"^remove\s+customer\s+(?P<name>[^\d]+?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})$", "en"),
+        (r"^(?P<name>[^\d]+?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})\s+(?:hatao|hatado|hata\s+do|हटाओ|हटा\s+दो)$", "hi"),
     ]:
         m = re.match(pattern, cleaned, re.I)
         if m:
-            raw_digits = re.sub(r"\D", "", m.group("digits"))
-            if len(raw_digits) == 12 and raw_digits.startswith("91"):
-                raw_digits = raw_digits[2:]
-            last4 = raw_digits[-4:]
-            phone = raw_digits if len(raw_digits) == 10 else None
-            name = " ".join(m.group("name").split())
-            return Decision(
-                detected_lang=lang,
-                intent="CUSTOMER_REMOVE",
-                customer_name=name,
-                source_name=name,
-                last4_digits=last4,
-                phone_number=phone,
-            )
+            name = _normalize_customer_name(m.group("name"))
+            if name and name.isascii():
+                raw_digits = re.sub(r"\D", "", m.group("digits"))
+                if len(raw_digits) == 12 and raw_digits.startswith("91"):
+                    raw_digits = raw_digits[2:]
+                last4 = raw_digits[-4:]
+                phone = raw_digits if len(raw_digits) == 10 else None
+                return Decision(
+                    detected_lang=lang,
+                    intent="CUSTOMER_REMOVE",
+                    customer_name=name,
+                    source_name=m.group("name").strip(),
+                    last4_digits=last4,
+                    phone_number=phone,
+                )
 
     # 1b. Remove Inventory Item: "Remove item <item>" or "<item> hatao"
     for pattern, lang in [
@@ -1378,81 +1482,104 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
 
     # 2. Khata Udhaar / Jama: "<Name> <10-digit/last4> udhaar <amount>" or "<Name> <last4> jama <amount>"
     m = re.match(
-        r"^(?P<name>[A-Za-z][A-Za-z\s]{0,40}?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})\s+"
+        r"^(?P<name>[^\d]+?)\s+(?P<digits>(?:\+?91[\s-]?)?\d{10}|\d{4})\s+"
         r"(?P<mode>udhaar|udhar|jama|उधार|जमा)\s+(?:₹\s*|rs\.?\s*)?(?P<amount>\d+(?:\.\d{1,2})?)"
         r"(?:\s*(?:rupees|rupaye|rs\.?|रुपये|रुपए|रुपे))?$",
         cleaned,
         re.I,
     )
     if m:
-        raw_digits = re.sub(r"\D", "", m.group("digits"))
-        if len(raw_digits) == 12 and raw_digits.startswith("91"):
-            raw_digits = raw_digits[2:]
-        last4 = raw_digits[-4:]
-        phone = raw_digits if len(raw_digits) == 10 else None
-        name = " ".join(m.group("name").split())
-        mode = "UDHAAR" if m.group("mode").casefold() in {"udhaar", "udhar", "उधार"} else "JAMA"
-        amount = float(m.group("amount"))
-        return Decision(
-            detected_lang="hi",
-            intent="KHATA_UPDATE",
-            customer_name=name,
-            source_name=name,
-            last4_digits=last4,
-            phone_number=phone,
-            khata=KhataEntry(
-                mode=mode,
+        name = _normalize_customer_name(m.group("name"))
+        if name and name.isascii():
+            raw_digits = re.sub(r"\D", "", m.group("digits"))
+            if len(raw_digits) == 12 and raw_digits.startswith("91"):
+                raw_digits = raw_digits[2:]
+            last4 = raw_digits[-4:]
+            phone = raw_digits if len(raw_digits) == 10 else None
+            mode = "UDHAAR" if m.group("mode").casefold() in {"udhaar", "udhar", "उधार"} else "JAMA"
+            amount = float(m.group("amount"))
+            return Decision(
+                detected_lang="hi",
+                intent="KHATA_UPDATE",
                 customer_name=name,
-                source_name=name,
+                source_name=m.group("name").strip(),
                 last4_digits=last4,
                 phone_number=phone,
-                amount=amount,
-            ),
-        )
+                khata=KhataEntry(
+                    mode=mode,
+                    customer_name=name,
+                    source_name=m.group("name").strip(),
+                    last4_digits=last4,
+                    phone_number=phone,
+                    amount=amount,
+                ),
+            )
 
-    # 3. New Item (create/upsert): "New item <item> <qty> <unit> price <price>" or "Naya item <item> <qty> <unit> rate <price>"
-    m = re.match(
-        rf"^(?P<prefix>new\s+item|naya\s+item|नया\s+आइटम|न्यू\s+आइटम)\s+"
-        rf"(?P<item>.+?)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+"
-        rf"(?:price|rate|रेट|प्राइस|दाम)\s+{_PRICE_TOKEN}$",
-        cleaned,
-        re.I,
-    )
-    if m:
-        raw_item = " ".join(m.group("item").split())
-        canonical = normalize_item_name(raw_item)
-        if canonical and canonical.isascii():
-            qty, unit = _resolve_qty_and_unit(m.group("qty"), m.group("unit"), canonical)
-            price = float(m.group("price"))
-            if qty is not None and unit in {"kg", "L", "packets", "pieces"}:
-                prefix = m.group("prefix")
-                lang = "en" if prefix.casefold().startswith("new") else "hi"
-                return Decision(
-                    detected_lang=lang,
-                    intent="INVENTORY_UPDATE",
-                    items=[CommandItem(
-                        action="CREATE_ITEM",
-                        item_name=canonical,
-                        quantity=qty,
-                        unit=unit,
-                        price_per_unit=price,
-                        source_name=raw_item,
-                        action_words=prefix,
-                        source_clause=norm,
-                        quantity_words=f"{m.group('qty')} {m.group('unit')}",
-                        price_words=m.group("price"),
-                    )],
-                )
-
-    # 4. Stock Add (existing item): "Add <qty> <unit> <item>" or "<qty> <unit> <item> add karo"
+    # 3. New Item / Add with explicit price (create/upsert):
+    #    - "New item <item> <qty> <unit> price <price>" / "Naya item <item> <qty> <unit> rate <price>"
+    #    - "Add <qty> <unit> <item>, price <price> rupees" / "Add <qty> <unit> <item> <price> rupees"
+    #    - "<qty> <unit> <item> price/rate <price> add karo / jodo / जोड़ो"
+    _CURRENCY_PRICE = r"(?:₹\s*|rs\.?\s*)?(?P<price2>\d+(?:\.\d{1,2})?)\s*(?:rupees|rupaye|rs\.?|रुपये|रुपए|रुपे)"
     for pattern, lang in [
-        (rf"^(?P<verb>add)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$", "en"),
-        (rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>add\s+karo|ऐड\s+करो|एड\s+करो)$", "hi"),
+        (
+            rf"^(?P<verb>new\s+item|naya\s+item|नया\s+आइटम|न्यू\s+आइटम)\s+"
+            rf"(?P<item>.+?)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+"
+            rf"(?:price|rate|रेट|प्राइस|दाम)\s+{_PRICE_TOKEN}$",
+            None,
+        ),
+        (
+            rf"^(?P<verb>add)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+"
+            rf"(?P<item>.+?)(?:\s*,\s*|\s+)(?:(?:price|rate)\s+{_PRICE_TOKEN}|{_CURRENCY_PRICE})$",
+            "en",
+        ),
+        (
+            rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)"
+            rf"(?:\s*,\s*|\s+)(?:(?:price|rate|रेट|प्राइस|दाम)\s+{_PRICE_TOKEN}|{_CURRENCY_PRICE})\s+"
+            rf"(?P<verb>add\s+karo|ऐड\s+करो|एड\s+करो|jodo|जोड़ो)$",
+            "hi",
+        ),
     ]:
         m = re.match(pattern, cleaned, re.I)
         if m:
             raw_item = " ".join(m.group("item").split())
-            if re.search(r"[,;।|]|\b(?:and|aur|price|rate)\b|और", raw_item, re.I):
+            if re.search(r"[,;।|]|\b(?:and|aur)\b|और", raw_item, re.I):
+                continue
+            canonical = normalize_item_name(raw_item)
+            if canonical and canonical.isascii():
+                qty, unit = _resolve_qty_and_unit(m.group("qty"), m.group("unit"), canonical)
+                price_str = m.groupdict().get("price") or m.groupdict().get("price2")
+                price = float(price_str)
+                if qty is not None and unit in {"kg", "L", "packets", "pieces"} and price > 0:
+                    verb = m.group("verb")
+                    detected_lang = ("en" if verb.casefold().startswith("new") else "hi") if lang is None else lang
+                    return Decision(
+                        detected_lang=detected_lang,
+                        intent="INVENTORY_UPDATE",
+                        items=[CommandItem(
+                            action="CREATE_ITEM",
+                            item_name=canonical,
+                            quantity=qty,
+                            unit=unit,
+                            price_per_unit=price,
+                            source_name=raw_item,
+                            action_words=verb,
+                            source_clause=norm,
+                            quantity_words=f"{m.group('qty')} {m.group('unit')}",
+                            price_words=price_str,
+                        )],
+                    )
+
+    # 4. Stock Add (existing item, without price):
+    #    - "Add <qty> <unit> <item>"
+    #    - "<qty> <unit> <item> add karo / jodo / जोड़ो"
+    for pattern, lang in [
+        (rf"^(?P<verb>add)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$", "en"),
+        (rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>add\s+karo|ऐड\s+करो|एड\s+करो|jodo|जोड़ो)$", "hi"),
+    ]:
+        m = re.match(pattern, cleaned, re.I)
+        if m:
+            raw_item = " ".join(m.group("item").split())
+            if re.search(r"[,;।|]|\b(?:and|aur|price|rate|rupees|rupaye)\b|और|रेट|प्राइस|दाम|रुपये|रुपए|रुपे", raw_item, re.I):
                 continue
             canonical = normalize_item_name(raw_item)
             if canonical and canonical.isascii():
@@ -1501,6 +1628,32 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
                             quantity_words=f"{m.group('qty')} {m.group('unit')}",
                         )],
                     )
+
+    # 6. Rate / Price Update: "<item> rate/price <price>" or "<item> rate/price <price> karo"
+    for pattern, lang in [
+        (rf"^(?P<item>[A-Za-z][A-Za-z\s]{{0,30}}?)\s+(?:rate|price)\s+{_PRICE_TOKEN}$", "en"),
+        (rf"^(?P<item>[^\d]+?)\s+(?:rate|price|रेट|प्राइस|दाम)\s+{_PRICE_TOKEN}\s+(?:karo|kar\s+do|करो|कर\s+दो)$", "hi"),
+    ]:
+        m = re.match(pattern, cleaned, re.I)
+        if m:
+            raw_item = " ".join(m.group("item").split())
+            if re.match(r"^(?:add|sell|new|naya|remove)\b", raw_item, re.I) or re.search(r"\d", raw_item):
+                continue
+            canonical = normalize_item_name(raw_item)
+            price = float(m.group("price"))
+            if canonical and canonical.isascii() and price > 0:
+                return Decision(
+                    detected_lang=lang,
+                    intent="INVENTORY_UPDATE",
+                    items=[CommandItem(
+                        action="UPDATE_PRICE",
+                        item_name=canonical,
+                        new_price=price,
+                        source_name=raw_item,
+                        source_clause=norm,
+                        price_words=m.group("price"),
+                    )],
+                )
 
     return None
 

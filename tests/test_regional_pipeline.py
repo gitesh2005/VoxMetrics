@@ -18,9 +18,13 @@ class RegionalPipelineTests(unittest.TestCase):
             404, request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")))
         with patch.object(pipeline, "client") as client, self.assertLogs("voxmetrics"):
             create = client.chat.completions.create
-            create.side_effect = [error, "completed"]
+            create.side_effect = [error, error, "completed"]
             self.assertEqual(pipeline.call_groq_chat(messages), "completed")
-            for call, model in zip(create.call_args_list, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"], strict=True):
+            for call, model in zip(
+                create.call_args_list,
+                ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "openai/gpt-oss-20b"],
+                strict=True,
+            ):
                 self.assertEqual(call.kwargs, dict(model=model, messages=messages, temperature=0.0,
                                                    response_format={"type": "json_object"}))
         for intent in ("KHATA_UPDATE", "KHATA_QUERY"):

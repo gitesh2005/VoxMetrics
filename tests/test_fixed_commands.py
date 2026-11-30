@@ -223,6 +223,77 @@ class FixedCommandsTests(unittest.TestCase):
         self.assertIn('autocomplete="organization"', index_html)
         self.assertIn('autocomplete="new-password"', index_html)
 
+    def test_chat_models_and_extended_fast_path_variants(self):
+        self.assertEqual(
+            ai.CHAT_MODELS,
+            ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "openai/gpt-oss-20b"],
+        )
+
+        with patch.object(ai, "client", None):
+            # 1. "add 50 kg sugar, price 50 rupees" (upsert existing item)
+            res = ai.run_ai_pipeline("add 50 kg sugar, price 50 rupees", shop_id=1)
+            sugar = next(r for r in res["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual((sugar["quantity"], sugar["price"]), (150.0, 50.0))
+
+            # 2. "add 50 kg jaggery 60 rupees" (create new item without 'price' keyword)
+            res2 = ai.run_ai_pipeline("add 50 kg jaggery 60 rupees", shop_id=1)
+            jaggery = next(r for r in res2["inventory"] if r["item_name"] == "jaggery")
+            self.assertEqual((jaggery["quantity"], jaggery["unit"], jaggery["price"]), (50.0, "kg", 60.0))
+
+            # 3. "50 kg jaggery price 65 add karo" (Hinglish upsert)
+            res3 = ai.run_ai_pipeline("50 kg jaggery price 65 add karo", shop_id=1)
+            jaggery = next(r for r in res3["inventory"] if r["item_name"] == "jaggery")
+            self.assertEqual((jaggery["quantity"], jaggery["price"]), (100.0, 65.0))
+
+            # 4. Hindi Devanagari add + rate update
+            res4 = ai.run_ai_pipeline("10 किलो चीनी जोड़ो", shop_id=1)
+            sugar = next(r for r in res4["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual(sugar["quantity"], 160.0)
+
+            res5 = ai.run_ai_pipeline("Cheeni rate 55 karo", shop_id=1)
+            sugar = next(r for r in res5["inventory"] if r["item_name"] == "sugar")
+            self.assertEqual(sugar["price"], 55.0)
+
+            # 5. Hindi Devanagari Khata
+            res6 = ai.run_ai_pipeline("विक्रम 9812345678 उधार 500", shop_id=1)
+            self.assertEqual(res6["intent"], "KHATA_UPDATE")
+            self.assertEqual(db.get_customer(1, "Vikram", "5678")["balance"], 500.0)
+
+            res7 = ai.run_ai_pipeline("रमेश 4521 जमा 200", shop_id=1)
+            self.assertEqual(res7["intent"], "KHATA_UPDATE")
+            self.assertEqual(db.get_customer(1, "Ramesh", "4521")["balance"], 250.0)
+
+    def test_llm_fallback_hydrates_top_level_and_transcript_without_trap(self):
+        # Simulate LLM returning top-level fields and omitting items[0].price_per_unit
+        decision = ai.Decision(
+            detected_lang="en",
+            intent="INVENTORY_UPDATE",
+            action="CREATE_ITEM",
+            item_name="Cardamom",
+            quantity=2,
+            unit="kg",
+            price_per_unit=1200,
+        )
+        res = ai.execute_decision(decision, "please stock 2 kg cardamom at 1200 rupees", shop_id=1)
+        self.assertEqual(decision.intent, "INVENTORY_UPDATE")
+        self.assertNotIn("specify its quantity, unit and selling price", res.grounded_reply)
+        inv = {r["item_name"]: r for r in db.read_inventory(1)}
+        self.assertIn("cardamom", inv)
+        self.assertEqual((inv["cardamom"]["quantity"], inv["cardamom"]["price"]), (2.0, 1200.0))
+
+        # Simulate LLM putting ADD with missing price_per_unit on a transcript that HAS price
+        decision2 = ai.Decision(
+            detected_lang="en",
+            intent="INVENTORY_UPDATE",
+            items=[ai.CommandItem(action="ADD", item_name="Cashew", quantity=5, unit="kg")],
+        )
+        res2 = ai.execute_decision(decision2, "kindly add 5 kg cashew price 900 rupees", shop_id=1)
+        self.assertEqual(decision2.intent, "INVENTORY_UPDATE")
+        self.assertNotIn("specify its quantity, unit and selling price", res2.grounded_reply)
+        inv = {r["item_name"]: r for r in db.read_inventory(1)}
+        self.assertIn("cashew", inv)
+        self.assertEqual((inv["cashew"]["quantity"], inv["cashew"]["price"]), (5.0, 900.0))
+
 
 if __name__ == "__main__":
     unittest.main()
