@@ -50,7 +50,7 @@ class RegionalPipelineTests(unittest.TestCase):
               patch.object(pipeline, "generate_tts_base64", return_value="")):
             transcribe = groq.audio.transcriptions.create
             transcribe.return_value = {"text": "unclear", "segments": [{"no_speech_prob": .9}]}
-            result = pipeline.process_voice_command(b"audio", "test.wav", "audio/wav")
+            result = pipeline.process_voice_command(b"audio", "test.wav", "audio/wav", shop_id=1)
             self.assertEqual(result["intent"], "NOISE_ERROR")
             interpret.assert_not_called()
             transcribe.assert_called_once_with(
@@ -77,7 +77,7 @@ class RegionalPipelineTests(unittest.TestCase):
               ]), patch.object(pipeline, "update_inventory_batch", return_value=[
                   SimpleNamespace(item_name="sugar", before=9, after=7, unit="kg")
               ]) as write):
-            result = pipeline.run_ai_pipeline(transcript)
+            result = pipeline.run_ai_pipeline(transcript, shop_id=1)
             self.assertEqual(result["reply_local"], translated)
             self.assertEqual(result["detected_lang"], "gu")
             self.assertEqual(write.call_args.args[0], [pipeline.InventoryWrite("sugar", 2, "SELL")])
@@ -134,7 +134,7 @@ class RegionalPipelineTests(unittest.TestCase):
                 SimpleNamespace(item_name="curd", before=60.0, after=70.0, unit="packets"),
                 SimpleNamespace(item_name="milk", before=60.0, after=55.0, unit="L"),
             ]
-            res = pipeline.execute_decision(decision, phrase, existing, units)
+            res = pipeline.execute_decision(decision, phrase, existing, units, shop_id=1)
             self.assertEqual(decision.intent, "INVENTORY_UPDATE")
             self.assertNotIn("Jodna hai ya bechna hai", res.grounded_reply)
             self.assertNotIn("जोड़ना है या बेचना है", res.grounded_reply)
@@ -160,7 +160,7 @@ class RegionalPipelineTests(unittest.TestCase):
                 SimpleNamespace(item_name="curd", before=60.0, after=70.0, unit="packets"),
                 SimpleNamespace(item_name="milk", before=60.0, after=55.0, unit="L"),
             ]
-            res2 = pipeline.execute_decision(decision_inferred, phrase, existing, units)
+            res2 = pipeline.execute_decision(decision_inferred, phrase, existing, units, shop_id=1)
             self.assertEqual(decision_inferred.intent, "INVENTORY_UPDATE")
             self.assertNotIn("Jodna hai ya bechna hai", res2.grounded_reply)
             self.assertEqual(len(write.call_args.args[0]), 3)
@@ -202,7 +202,7 @@ class RegionalPipelineTests(unittest.TestCase):
             write.return_value = [
                 pipeline.ProductChange(item_name="gud", before=0.0, after=100.0, unit="kg", price=50.0, created=True),
             ]
-            res = pipeline.execute_decision(decision, phrase, existing_items=["sugar", "milk"])
+            res = pipeline.execute_decision(decision, phrase, existing_items=["sugar", "milk"], shop_id=1)
             self.assertEqual(decision.intent, "INVENTORY_UPDATE")
             self.assertNotIn("Naya item add karne ke liye", res.grounded_reply)
             self.assertIn("Gud", res.grounded_reply)

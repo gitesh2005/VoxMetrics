@@ -41,7 +41,7 @@ logger = logging.getLogger("voxmetrics")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 
-def check_customer_guardrail(intent: str, customer_name: str, last4_digits: str, phone_number: str, shop_id: int = 1):
+def check_customer_guardrail(intent: str, customer_name: str, last4_digits: str, phone_number: str, shop_id: int):
     """Enforce strict onboarding with a full 10-digit mobile number for brand-new customers,
     while allowing fast repeat-updates for existing customers matching by (shop_id, customer_name, last4_digits)."""
     if intent in {"CUSTOMER_SAVE", "KHATA_UPDATE"}:

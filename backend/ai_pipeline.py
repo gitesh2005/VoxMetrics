@@ -920,7 +920,7 @@ def _execute_khata(decision: Decision, transcript: str, shop_id: int) -> Executi
 
 def execute_decision(decision: Decision, transcript: Optional[str] = None,
                      existing_items: Optional[list[str]] = None,
-                     inventory_units: Optional[dict[str, str]] = None, *, shop_id=1) -> ExecutionResult:
+                     inventory_units: Optional[dict[str, str]] = None, *, shop_id: int) -> ExecutionResult:
     if transcript:
         transcript = normalize_hindi_numbers(normalize_hindi_phonetics(transcript))
     if decision.intent in {"KHATA_UPDATE", "KHATA_QUERY", "CUSTOMER_SAVE", "CUSTOMER_LOOKUP"}:
@@ -1367,7 +1367,7 @@ def _localize_result(reply: str, transcript: str, lang: str) -> str:
     return reply
 
 
-def run_ai_pipeline(transcript: str, shop_id=1):
+def run_ai_pipeline(transcript: str, shop_id: int):
     if not client:
         raise RuntimeError("Configure GROQ_API_KEY to process commands.")
 
@@ -1410,7 +1410,7 @@ def run_ai_pipeline(transcript: str, shop_id=1):
     )
 
 
-def process_voice_command(audio_bytes: bytes, filename: str, content_type: str, shop_id=1) -> dict:
+def process_voice_command(audio_bytes: bytes, filename: str, content_type: str, shop_id: int) -> dict:
     """Transcribe audio with Groq Whisper (confidence gate + deduplication),
     run the AI pipeline, and generate gTTS audio."""
     if not client:

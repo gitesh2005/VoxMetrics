@@ -12,9 +12,86 @@
 let inventory = [];
 let ledgerAccounts = [];
 const tokenKey = "voxmetrics.session";
-const sessionToken = localStorage.getItem(tokenKey);
+
+function getSession() {
+  const raw = localStorage.getItem(tokenKey);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.token) {
+      return parsed;
+    }
+  } catch {}
+  return { token: raw, shop_name: "" };
+}
+
+function getSessionToken() {
+  const s = getSession();
+  return s ? s.token : "";
+}
+
+function setSession(token, shop_name) {
+  localStorage.setItem(tokenKey, JSON.stringify({ token, shop_name: shop_name || "" }));
+}
+
+function clearClientState() {
+  inventory = [];
+  ledgerAccounts = [];
+  lastAudioBase64 = "";
+  if (currentUserAudioUrl) {
+    try { URL.revokeObjectURL(currentUserAudioUrl); } catch {}
+    currentUserAudioUrl = null;
+  }
+
+  // 1. Wipe inventoryTableBody
+  const invBody = document.getElementById("inventoryTableBody") || document.getElementById("invBody");
+  if (invBody) invBody.replaceChildren();
+
+  // 2. Wipe khataTableBody
+  const khataBody = document.getElementById("khataTableBody") || document.getElementById("khataBody");
+  if (khataBody) khataBody.replaceChildren();
+
+  // 3. Wipe activityLogList
+  const activityLog = document.getElementById("activityLogList") || document.getElementById("activityLog");
+  if (activityLog) activityLog.replaceChildren();
+
+  // 4. Wipe responseCard
+  const responseCard = document.getElementById("responseCard");
+  const responseBody = document.getElementById("responseBody");
+  if (responseBody) {
+    responseBody.innerHTML = '<p class="response-placeholder">Response will appear here after you speak or type a command.</p>';
+  } else if (responseCard) {
+    responseCard.replaceChildren();
+  }
+  const userAudioWrap = document.getElementById("userAudioWrap");
+  if (userAudioWrap) {
+    userAudioWrap.replaceChildren();
+    userAudioWrap.style.display = "none";
+  }
+
+  // 5. Wipe Chart.js data
+  if (profitChart) {
+    try {
+      if (typeof profitChart.destroy === "function") {
+        profitChart.destroy();
+        profitChart = null;
+      } else if (profitChart.data) {
+        profitChart.data.labels = [];
+        if (Array.isArray(profitChart.data.datasets)) {
+          profitChart.data.datasets.forEach(ds => { ds.data = []; });
+        }
+        if (typeof profitChart.update === "function") profitChart.update();
+      }
+    } catch {
+      profitChart = null;
+    }
+  }
+}
 
 function lockCounter(revoke = true) {
+  clearClientState();
+  const token = getSessionToken();
+  localStorage.removeItem(tokenKey);
   const dash = document.getElementById("dashboard");
   if (dash) dash.hidden = true;
   const ctrls = document.getElementById("counterControls");
@@ -24,17 +101,17 @@ function lockCounter(revoke = true) {
   if (currentAudio) currentAudio.pause();
   document.getElementById("userAudioPlayer")?.pause();
   micStream?.getTracks().forEach(track => track.stop());
-  if (sessionToken === localStorage.getItem(tokenKey)) localStorage.removeItem(tokenKey);
-  if (revoke && sessionToken) {
-    fetch("/api/auth/logout", {method: "POST", headers: {Authorization: "Bearer " + sessionToken},
+  if (revoke && token) {
+    fetch("/api/auth/logout", {method: "POST", headers: {Authorization: "Bearer " + token},
                               keepalive: true}).catch(() => {});
   }
   window.location.href = "/";
 }
 
 async function shopFetch(path, options = {}) {
-  const response = await fetch(path, {...options, headers: {...options.headers, Authorization: "Bearer " + sessionToken}});
-  if (response.status === 401 || sessionToken !== localStorage.getItem(tokenKey)) {
+  const token = getSessionToken();
+  const response = await fetch(path, {...options, headers: {...options.headers, Authorization: "Bearer " + token}});
+  if (response.status === 401 || !token) {
     lockCounter(false);
     throw new Error("Counter locked");
   }
@@ -74,16 +151,25 @@ async function fetchInventory() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await shopFetch("/api/inventory", {
-      cache: "no-store", signal: controller.signal,
+    const token = getSessionToken();
+    const response = await fetch("/api/inventory", {
+      cache: "no-store",
+      signal: controller.signal,
+      headers: {
+        Authorization: "Bearer " + token,
+      },
     });
+    if (response.status === 401 || !token) {
+      lockCounter(false);
+      throw new Error("Counter locked");
+    }
     const data = await response.json();
     if (!response.ok || !Array.isArray(data.inventory) || !Array.isArray(data.khata) || !Array.isArray(data.logs)) {
       throw new Error("Dashboard request failed");
     }
     applyDashboard(data);
     const sub = document.querySelector(".topbar-sub");
-    if (sub) sub.textContent = data.shop_name;
+    if (sub && data.shop_name) sub.textContent = data.shop_name;
     return true;
   } catch {
     renderKhata([], "Could not load the ledger. Refresh to retry.");
@@ -105,7 +191,11 @@ const ledgerTime = new Intl.DateTimeFormat("en-IN", {dateStyle: "medium", timeSt
 
 function applyDashboard(result) {
   const rows = Array.isArray(result) ? result : result.inventory;
-  if (Array.isArray(rows)) inventory = inventoryRows(rows);
+  if (Array.isArray(rows)) {
+    inventory = inventoryRows(rows);
+    renderTable(inventory);
+    renderChart(inventory);
+  }
   ledgerAccounts = Array.isArray(result.khata) ? result.khata : [];
   filterCustomers();
   renderActivity(Array.isArray(result.logs) ? result.logs : []);
@@ -820,7 +910,10 @@ function encodeWav(samples, sampleRate = 44100) {
    EVENT WIRING
 ══════════════════════════════════════════════════════════ */
 
+let eventsWired = false;
 function wireEvents() {
+  if (eventsWired) return;
+  eventsWired = true;
   // Mic toggle
   const micBtn = document.getElementById("micBtn");
   if (micBtn) {
@@ -1048,9 +1141,14 @@ function wireAuth() {
         signup.shop_name.focus();
         return;
       }
-      const data = await auth(form === owner ? "login" : "register", Object.fromEntries(new FormData(form)));
-      localStorage.setItem(tokenKey, data.token);
-      location.reload();
+      const isLogin = form === owner;
+      const data = await auth(isLogin ? "login" : "register", Object.fromEntries(new FormData(form)));
+      clearClientState();
+      setSession(data.token, data.shop_name);
+      const loaded = await fetchInventory();
+      if (loaded) {
+        unlockDashboard(data.shop_name);
+      }
     } catch (error) {
       if (feedback) feedback.textContent = error.message;
     } finally {
@@ -1060,25 +1158,47 @@ function wireAuth() {
   owner.onsubmit = signup.onsubmit = submit;
 }
 
+function unlockDashboard(shopName) {
+  const authGate = document.getElementById("authGate");
+  if (authGate) authGate.hidden = true;
+  const counterControls = document.getElementById("counterControls");
+  if (counterControls) counterControls.hidden = false;
+  const dashboard = document.getElementById("dashboard");
+  if (dashboard) dashboard.hidden = false;
+  const lockBtn = document.getElementById("lockCounter");
+  if (lockBtn) lockBtn.onclick = () => lockCounter();
+  const custSearch = document.getElementById("customerSearch");
+  if (custSearch) custSearch.oninput = filterCustomers;
+  if (shopName) {
+    const sub = document.querySelector(".topbar-sub");
+    if (sub) sub.textContent = shopName;
+  }
+  renderTable(inventory);
+  renderChart(inventory);
+  wireEvents();
+}
+
 async function init() {
   wireAuth();
   const isKhataPage = window.location.pathname.startsWith("/khata");
   window.addEventListener("storage", event => {
     if (event.key === tokenKey || event.key === null) {
-      if (!localStorage.getItem(tokenKey) && isKhataPage) {
+      if (!getSessionToken() && isKhataPage) {
         window.location.href = "/";
+      } else if (!getSessionToken()) {
+        lockCounter(false);
       } else {
         location.reload();
       }
     }
   });
   window.addEventListener("pageshow", event => {
-    if (event.persisted && localStorage.getItem(tokenKey) !== sessionToken) {
+    if (event.persisted && !getSessionToken()) {
       if (isKhataPage) window.location.href = "/";
-      else location.reload();
+      else lockCounter(false);
     }
   });
-  if (!sessionToken) {
+  if (!getSessionToken()) {
     if (isKhataPage) {
       window.location.href = "/";
       return;
@@ -1094,19 +1214,8 @@ async function init() {
     }
     return;
   }
-  const authGate = document.getElementById("authGate");
-  if (authGate) authGate.hidden = true;
-  const counterControls = document.getElementById("counterControls");
-  if (counterControls) counterControls.hidden = false;
-  const dashboard = document.getElementById("dashboard");
-  if (dashboard) dashboard.hidden = false;
-  const lockBtn = document.getElementById("lockCounter");
-  if (lockBtn) lockBtn.onclick = () => lockCounter();
-  const custSearch = document.getElementById("customerSearch");
-  if (custSearch) custSearch.oninput = filterCustomers;
-  renderTable(inventory);
-  renderChart(inventory);
-  wireEvents();
+  const session = getSession();
+  unlockDashboard(session?.shop_name);
 
   // Tab switching if tabs are present on the page
   const tabInv = document.getElementById("tab-inventory");

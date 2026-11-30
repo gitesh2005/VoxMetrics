@@ -24,31 +24,31 @@ class KhataTests(unittest.TestCase):
 
     def test_migration_concurrent_credits_and_jama(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(lambda _: db.update_khata("  ramesh ", "4521", 1.25, "UDHAAR"), range(8)))
+            list(pool.map(lambda _: db.update_khata("  ramesh ", "4521", 1.25, "UDHAAR", shop_id=1), range(8)))
         db.initialize_database()
-        ledger = db.get_khata_ledger()
+        ledger = db.get_khata_ledger(1)
         self.assertEqual(len(ledger), 3)
         self.assertEqual(next(r for r in ledger if r["customer_name"] == "Ramesh")["balance"], 460)
-        self.assertEqual(db.update_khata("Ramesh", "4521", 500, "JAMA")["balance"], 0)
-        self.assertEqual(db.update_khata("Ramesh", "0021", 10, "UDHAAR")["balance"], 10)
-        logs = db.get_recent_logs(2)
+        self.assertEqual(db.update_khata("Ramesh", "4521", 500, "JAMA", shop_id=1)["balance"], 0)
+        self.assertEqual(db.update_khata("Ramesh", "0021", 10, "UDHAAR", shop_id=1)["balance"], 10)
+        logs = db.get_recent_logs(2, shop_id=1)
         self.assertEqual([r["action_type"] for r in logs], ["UDHAAR", "JAMA"])
-        rice, = db.read_inventory()
+        rice, = db.read_inventory(1)
         self.assertEqual((rice["quantity"], rice["price"], rice["units_sold"]), (37, 45, 12))
 
     def test_inventory_batch_logs_and_rollback(self):
         command = "add two rice and set price to 50"
-        db.update_inventory_batch([("rice", 2, "ADD"), ("rice", 50, "UPDATE_PRICE")], raw_command=command)
-        logs = db.get_recent_logs()
+        db.update_inventory_batch([("rice", 2, "ADD"), ("rice", 50, "UPDATE_PRICE")], raw_command=command, shop_id=1)
+        logs = db.get_recent_logs(shop_id=1)
         self.assertEqual([(row["action_type"], row["raw_command"]) for row in logs],
                          [("UPDATE_PRICE", command), ("ADD", command), ("WELCOME", "")])
         with self.assertRaises(db.UnknownInventoryItem):
-            db.update_inventory_batch([("rice", 5, "SELL"), ("missing", 3, "SELL")])
-        self.assertEqual(db.get_recent_logs(), logs)
-        self.assertEqual(db.read_inventory()[0]["quantity"], 39)
+            db.update_inventory_batch([("rice", 5, "SELL"), ("missing", 3, "SELL")], shop_id=1)
+        self.assertEqual(db.get_recent_logs(shop_id=1), logs)
+        self.assertEqual(db.read_inventory(1)[0]["quantity"], 39)
 
     def test_guardrails_leave_both_tables_untouched(self):
-        initial = db.get_khata_ledger()
+        initial = db.get_khata_ledger(1)
         for changes, command in [
             ({"customer_name": ""}, "Add 50 udhaar to 4521"),
             ({"last4_digits": None}, "Add 50 udhaar to Ramesh"),
@@ -62,15 +62,15 @@ class KhataTests(unittest.TestCase):
             with self.subTest(command=command):
                 entry = dict(customer_name="Ramesh", last4_digits="4521", amount=50, mode="UDHAAR")
                 decision = ai.Decision(intent="KHATA_UPDATE", khata={**entry, **changes})
-                ai.execute_decision(decision, command)
+                ai.execute_decision(decision, command, shop_id=1)
                 self.assertEqual(decision.intent, "INCOMPLETE_INPUT")
-        self.assertEqual(db.get_khata_ledger(), initial)
-        self.assertEqual([r["action_type"] for r in db.get_recent_logs()], ["WELCOME"])
+        self.assertEqual(db.get_khata_ledger(1), initial)
+        self.assertEqual([r["action_type"] for r in db.get_recent_logs(shop_id=1)], ["WELCOME"])
 
     def test_failed_ledger_reads_return_lists(self):
         with patch.object(db, "DB_PATH", db.DB_PATH.parent / "absent" / "shop.db"), self.assertLogs("voxmetrics"):
-            self.assertEqual(db.get_khata_ledger(), [])
-            self.assertEqual(db.get_recent_logs(), [])
+            self.assertEqual(db.get_khata_ledger(1), [])
+            self.assertEqual(db.get_recent_logs(shop_id=1), [])
 
     def test_registration_lock_and_store_isolation(self):
         with TestClient(main.app) as client:
@@ -130,9 +130,9 @@ class KhataTests(unittest.TestCase):
             mode="UDHAAR", customer_name="Ramesh", source_name="रमेश", last4_digits="4521",
             last4_words="चार पाँच दो एक", amount=35,
         ))
-        result = ai.execute_decision(decision, "रमेश चार पाँच दो एक में ३५ रुपये उधार जोड़ो")
+        result = ai.execute_decision(decision, "रमेश चार पाँच दो एक में ३५ रुपये उधार जोड़ो", shop_id=1)
         self.assertIn("485.00", result.grounded_reply)
-        self.assertEqual(len(db.get_khata_ledger()), 3)
+        self.assertEqual(len(db.get_khata_ledger(1)), 3)
 
     def test_text_and_voice_endpoints_use_grounded_replies_and_audio(self):
         update = ai.Decision(intent="KHATA_UPDATE", detected_lang="en", khata=dict(
@@ -194,7 +194,7 @@ class KhataTests(unittest.TestCase):
             intent="CUSTOMER_SAVE", customer_name="Aakash", last4_digits="7711",
             details="Gali 5", detected_lang="hi"
         )
-        res = ai.execute_decision(new_save_fail, "Naya customer Aakash 7711 add karo Gali 5")
+        res = ai.execute_decision(new_save_fail, "Naya customer Aakash 7711 add karo Gali 5", shop_id=1)
         self.assertEqual(new_save_fail.intent, "INCOMPLETE_INPUT")
         self.assertIn("10-digit", res.grounded_reply)
         self.assertIn("poora", res.grounded_reply)
@@ -205,7 +205,7 @@ class KhataTests(unittest.TestCase):
             intent="CUSTOMER_SAVE", customer_name="Aakash", phone_number="9822217711",
             details="Gali 5", detected_lang="hi"
         )
-        res = ai.execute_decision(new_save_success, "Naya customer Aakash 9822217711 add karo Gali 5")
+        res = ai.execute_decision(new_save_success, "Naya customer Aakash 9822217711 add karo Gali 5", shop_id=1)
         self.assertEqual(new_save_success.intent, "CUSTOMER_SAVE")
         cust = db.get_customer(1, "Aakash", "7711")
         self.assertIsNotNone(cust)
@@ -218,7 +218,7 @@ class KhataTests(unittest.TestCase):
             intent="KHATA_UPDATE", detected_lang="hi",
             khata=dict(mode="UDHAAR", customer_name="Aakash", last4_digits="7711", amount=150)
         )
-        res = ai.execute_decision(update, "Aakash 7711 ka 150 rupaye udhaar likho")
+        res = ai.execute_decision(update, "Aakash 7711 ka 150 rupaye udhaar likho", shop_id=1)
         self.assertEqual(update.intent, "KHATA_UPDATE")
         self.assertIn("150.00", res.grounded_reply)
         cust = db.get_customer(1, "Aakash", "7711")
@@ -229,7 +229,7 @@ class KhataTests(unittest.TestCase):
         lookup = ai.Decision(
             intent="CUSTOMER_LOOKUP", customer_name="Aakash", last4_digits="7711", detected_lang="en"
         )
-        res = ai.execute_decision(lookup, "Aakash 7711 details")
+        res = ai.execute_decision(lookup, "Aakash 7711 details", shop_id=1)
         self.assertEqual(lookup.intent, "CUSTOMER_LOOKUP")
         self.assertIn("Gali 5", res.grounded_reply)
         self.assertIn("150.00", res.grounded_reply)
@@ -239,7 +239,7 @@ class KhataTests(unittest.TestCase):
             intent="KHATA_UPDATE", detected_lang="hi",
             khata=dict(mode="UDHAAR", customer_name="Pooja", last4_digits="6622", amount=200)
         )
-        res = ai.execute_decision(brand_new_khata_fail, "Pooja 6622 ka 200 udhaar")
+        res = ai.execute_decision(brand_new_khata_fail, "Pooja 6622 ka 200 udhaar", shop_id=1)
         self.assertEqual(brand_new_khata_fail.intent, "INCOMPLETE_INPUT")
         self.assertIn("10-digit", res.grounded_reply)
         self.assertIsNone(db.get_customer(1, "Pooja", "6622"))
@@ -249,7 +249,7 @@ class KhataTests(unittest.TestCase):
             intent="KHATA_UPDATE", detected_lang="hi", phone_number="9833316622",
             khata=dict(mode="UDHAAR", customer_name="Pooja", phone_number="9833316622", amount=200)
         )
-        res = ai.execute_decision(brand_new_khata_success, "Pooja 9833316622 ka 200 udhaar")
+        res = ai.execute_decision(brand_new_khata_success, "Pooja 9833316622 ka 200 udhaar", shop_id=1)
         self.assertEqual(brand_new_khata_success.intent, "KHATA_UPDATE")
         pooja = db.get_customer(1, "Pooja", "6622")
         self.assertIsNotNone(pooja)
@@ -262,7 +262,7 @@ class KhataTests(unittest.TestCase):
             intent="KHATA_UPDATE", detected_lang="hi",
             khata=dict(mode="JAMA", customer_name="Pooja", last4_digits="6622", amount=50)
         )
-        res = ai.execute_decision(payment, "Pooja 6622 jama 50")
+        res = ai.execute_decision(payment, "Pooja 6622 jama 50", shop_id=1)
         self.assertEqual(payment.intent, "KHATA_UPDATE")
         self.assertIn("150.00", res.grounded_reply)
         pooja = db.get_customer(1, "Pooja", "6622")

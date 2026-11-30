@@ -47,28 +47,33 @@ def authenticate_shop(phone, password):
     return None
 
 
-def seed_new_shop(shop_id, db=None):
+def seed_new_shop(shop_id: int, db=None):
     if db is None:
         with closing(sqlite3.connect(DB_PATH)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             seed_new_shop(shop_id, conn)
         return
     if not db.execute("SELECT 1 FROM inventory WHERE shop_id=? LIMIT 1", (shop_id,)).fetchone():
+        if shop_id == 1:
+            rows = [(shop_id, *row) for row in SEED_INVENTORY]
+        else:
+            rows = [(shop_id, name, qty, unit, price, 0) for name, qty, unit, price, _ in SEED_INVENTORY]
         db.executemany("""
             INSERT INTO inventory(shop_id,item_name,quantity,unit,price_per_unit,units_sold)
             VALUES (?,?,?,?,?,?)
-        """, [(shop_id, *row) for row in SEED_INVENTORY])
+        """, rows)
     if not db.execute("SELECT 1 FROM activity_logs WHERE shop_id=? LIMIT 1", (shop_id,)).fetchone():
-        _log_activity(db, "WELCOME", "Welcome to VoxMetrics. Your shop ledger is ready.", "", shop_id)
+        action = "WELCOME" if shop_id == 1 else "[AUTH]"
+        _log_activity(db, action, "Welcome to VoxMetrics. Your shop ledger is ready.", "", shop_id)
 
 
-def register_shop(phone, shop_name, password):
+def register_shop(phone, shop_name, password) -> int:
     digest = password_hash(password)
     with closing(sqlite3.connect(DB_PATH)) as db, db:
         shop_id = db.execute("INSERT INTO shops(phone,shop_name,password_hash) VALUES (?,?,?)",
                              (phone, shop_name, digest)).lastrowid
         seed_new_shop(shop_id, db)
-        return shop_id
+        return int(shop_id)
 
 
 def init_db():
@@ -140,14 +145,14 @@ def init_db():
 initialize_database = init_db
 
 
-def _log_activity(db, action, summary, raw_command, shop_id):
+def _log_activity(db, action: str, summary: str, raw_command: str, shop_id: int):
     db.execute("""
         INSERT INTO activity_logs(shop_id, action_type, summary, raw_command, created_at)
         VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     """, (shop_id, action, summary, raw_command))
 
 
-def get_khata_ledger(shop_id=1) -> list[dict]:
+def get_khata_ledger(shop_id: int) -> list[dict]:
     try:
         with closing(sqlite3.connect(DB_PATH)) as db:
             db.row_factory = sqlite3.Row
@@ -157,7 +162,7 @@ def get_khata_ledger(shop_id=1) -> list[dict]:
         return []
 
 
-def get_recent_logs(limit=15, *, shop_id=1) -> list[dict]:
+def get_activity_logs(shop_id: int, limit: int = 15) -> list[dict]:
     try:
         with closing(sqlite3.connect(DB_PATH)) as db:
             db.row_factory = sqlite3.Row
@@ -169,12 +174,21 @@ def get_recent_logs(limit=15, *, shop_id=1) -> list[dict]:
         return []
 
 
-def log_khata_query(summary, raw_command, shop_id=1):
+def get_recent_logs(limit: int = 15, *, shop_id: int) -> list[dict]:
+    return get_activity_logs(shop_id, limit)
+
+
+def log_khata_query(summary: str, raw_command: str, shop_id: int):
     with closing(sqlite3.connect(DB_PATH)) as db, db:
         _log_activity(db, "KHATA_QUERY", summary, raw_command, shop_id)
 
 
-def get_customer(shop_id, customer_name, last4_digits):
+def log_khata_activity(summary: str, raw_command: str = "", *, shop_id: int, action: str = "KHATA"):
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        _log_activity(db, action, summary, raw_command, shop_id)
+
+
+def get_customer(shop_id: int, customer_name: str, last4_digits: str) -> dict | None:
     name = " ".join(unicodedata.normalize("NFC", customer_name or "").split())
     if not name or not last4_digits:
         return None
@@ -188,7 +202,15 @@ def get_customer(shop_id, customer_name, last4_digits):
         return None
 
 
-def update_khata(customer_name, last4_digits, amount, mode, *, customer_phone="", raw_command="", shop_id=1):
+def lookup_customer(shop_id: int, customer_name: str, last4_digits: str, *, raw_command: str = "") -> dict | None:
+    return customer_details(shop_id, customer_name, last4_digits, raw_command=raw_command)
+
+
+def save_customer_details(shop_id: int, customer_name: str, last4_digits: str, *, customer_phone: str = "", details: str = "", raw_command: str = "") -> dict | None:
+    return customer_details(shop_id, customer_name, last4_digits, customer_phone=customer_phone, details=details, raw_command=raw_command)
+
+
+def update_khata(customer_name: str, last4_digits: str, amount: float, mode: str, *, customer_phone: str = "", raw_command: str = "", shop_id: int) -> dict:
     name = " ".join(unicodedata.normalize("NFC", customer_name or "").split())
     if (not name or not isinstance(last4_digits, str) or not re.fullmatch("[0-9]{4}", last4_digits)
             or type(amount) not in (int, float) or not math.isfinite(amount) or amount <= 0
@@ -213,7 +235,7 @@ def update_khata(customer_name, last4_digits, amount, mode, *, customer_phone=""
         return row
 
 
-def customer_details(shop_id, customer_name, digits, *, customer_phone="", details=None, raw_command=""):
+def customer_details(shop_id: int, customer_name: str, digits: str, *, customer_phone: str = "", details=None, raw_command: str = "") -> dict | None:
     name = " ".join(unicodedata.normalize("NFC", customer_name).split())
     if not name or not re.fullmatch("[0-9]{4}", digits):
         raise ValueError("Customer name and four digits required")
@@ -254,13 +276,8 @@ def delete_khata_customer(shop_id: int, khata_id: int) -> dict | None:
         return customer_info
 
 
-def log_khata_activity(summary: str, raw_command: str = "", shop_id: int = 1, action: str = "KHATA"):
-    with closing(sqlite3.connect(DB_PATH)) as db, db:
-        _log_activity(db, action, summary, raw_command, shop_id)
-
-
-def read_inventory(shop_id=1):
-    """Return all inventory rows ordered by id."""
+def get_inventory(shop_id: int) -> list[dict]:
+    """Return all inventory rows ordered by id for a given shop."""
     with closing(sqlite3.connect(DB_PATH)) as connection:
         connection.row_factory = sqlite3.Row
         rows = connection.execute("""
@@ -271,6 +288,9 @@ def read_inventory(shop_id=1):
         return [dict(row) for row in rows]
 
 
+read_inventory = get_inventory
+
+
 class UnknownInventoryItem(ValueError):
     pass
 
@@ -279,7 +299,7 @@ class IncompleteNewItem(ValueError):
     pass
 
 
-def get_existing_items(shop_id=1) -> list[str]:
+def get_existing_items(shop_id: int) -> list[str]:
     with closing(sqlite3.connect(DB_PATH)) as db:
         return [name for (name,) in db.execute("SELECT DISTINCT item_name FROM inventory WHERE shop_id=? ORDER BY item_name", (shop_id,))]
 
@@ -308,7 +328,49 @@ class ProductChange(NamedTuple):
     created: bool
 
 
-def update_inventory_batch(items: list[InventoryWrite | tuple[str, float, str]], *, raw_command="", shop_id=1) -> list[StockChange | ProductChange]:
+def create_inventory_item(shop_id: int, item_name: str, quantity: float, unit: str, price_per_unit: float) -> dict:
+    if price_per_unit is not None and (not math.isfinite(price_per_unit) or price_per_unit <= 0):
+        raise ValueError("Price must be a positive finite number")
+    if not math.isfinite(quantity) or quantity < 0:
+        raise ValueError("Quantity must be positive")
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""
+            INSERT INTO inventory (shop_id, item_name, quantity, unit, price_per_unit, cost_price, units_sold)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+        """, (shop_id, item_name, quantity, unit, price_per_unit, round(price_per_unit * 0.85, 2)))
+        row = dict(db.execute("SELECT * FROM inventory WHERE shop_id=? AND item_name=?", (shop_id, item_name)).fetchone())
+        _log_activity(db, "CREATE_ITEM", f"{item_name} · 0 → {quantity} {unit} · ₹{price_per_unit}/{unit}", "", shop_id)
+        return row
+
+
+def update_item_price(shop_id: int, item_name: str, new_price: float) -> dict:
+    if not math.isfinite(new_price) or new_price <= 0:
+        raise ValueError("Price must be a positive number")
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT price_per_unit, unit FROM inventory WHERE shop_id=? AND item_name=?", (shop_id, item_name)).fetchone()
+        if not row:
+            raise UnknownInventoryItem(item_name)
+        before = row[0]
+        unit = row[1]
+        db.execute("""
+            UPDATE inventory
+            SET price_per_unit = :price,
+                cost_price = CASE WHEN cost_price > :price THEN
+                    CASE WHEN price_per_unit > cost_price THEN (cost_price / price_per_unit) * :price
+                         ELSE :price END
+                    ELSE cost_price END
+            WHERE shop_id = :shop_id AND item_name = :name
+        """, {"price": new_price, "name": item_name, "shop_id": shop_id})
+        after_row = dict(db.execute("SELECT * FROM inventory WHERE shop_id=? AND item_name=?", (shop_id, item_name)).fetchone())
+        _log_activity(db, "UPDATE_PRICE", f"{item_name} · ₹{before} → ₹{new_price}/{unit}", "", shop_id)
+        return after_row
+
+
+def update_inventory_batch(items: list[InventoryWrite | tuple[str, float, str]], *, raw_command: str = "", shop_id: int) -> list[StockChange | ProductChange]:
     """Validate a command and record each stock or selling-price change under one write lock."""
     writes = [InventoryWrite(*item) for item in items]
     if not writes or any(not math.isfinite(w.value) or w.value <= 0 for w in writes):
@@ -385,7 +447,7 @@ def update_inventory_batch(items: list[InventoryWrite | tuple[str, float, str]],
         return changes
 
 
-def update_inventory_stock(item_name: str, qty: float, is_sale: bool, shop_id=1):
+def update_inventory_stock(item_name: str, qty: float, is_sale: bool, *, shop_id: int):
     """Apply one stock update and return (before, after, unit)."""
     try:
         change, = update_inventory_batch([(item_name, qty, "SELL" if is_sale else "ADD")], shop_id=shop_id)
@@ -394,7 +456,11 @@ def update_inventory_stock(item_name: str, qty: float, is_sale: bool, shop_id=1)
     return change.before, change.after, change.unit
 
 
-def execute_analytics_query(sql: str, shop_id=1) -> list[dict]:
+def update_inventory(shop_id: int, item_name: str, quantity: float, is_sale: bool = False):
+    return update_inventory_stock(item_name, quantity, is_sale, shop_id=shop_id)
+
+
+def execute_analytics_query(sql: str, shop_id: int) -> list[dict]:
     """Execute a read-only authorized SELECT query and return chart rows with units."""
     with closing(sqlite3.connect(DB_PATH)) as db, db:
         db.execute("""CREATE TEMP TABLE inventory AS
@@ -424,7 +490,7 @@ def execute_analytics_query(sql: str, shop_id=1) -> list[dict]:
         db.set_authorizer(None)
         unit_map = {
             row[0]: row[1]
-            for row in db.execute("SELECT item_name, unit FROM inventory").fetchall()
+            for row in db.execute("SELECT item_name, unit FROM main.inventory WHERE shop_id=?", (shop_id,)).fetchall()
         }
 
         chart = []
@@ -437,3 +503,6 @@ def execute_analytics_query(sql: str, shop_id=1) -> list[dict]:
                 "unit": unit_map.get(str(label), ""),
             })
         return chart
+
+
+run_analytics_query = execute_analytics_query

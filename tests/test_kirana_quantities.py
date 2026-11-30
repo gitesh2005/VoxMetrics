@@ -35,9 +35,9 @@ class KiranaQuantityTests(unittest.TestCase):
             for item, clause in zip(items, clauses):
                 item.source_clause = clause
             decision = pipeline.Decision(intent="INVENTORY_UPDATE", detected_lang="en", items=items)
-            units = {r["item_name"]: r["unit"] for r in database.read_inventory()}
-            result = pipeline.execute_decision(decision, ", ".join(clauses), list(units), units)
-            rows = {r["item_name"]: r for r in database.read_inventory()}
+            units = {r["item_name"]: r["unit"] for r in database.read_inventory(1)}
+            result = pipeline.execute_decision(decision, ", ".join(clauses), list(units), units, shop_id=1)
+            rows = {r["item_name"]: r for r in database.read_inventory(1)}
             self.assertEqual(rows["oil"]["quantity"], 45)
             self.assertEqual(rows["rice"]["quantity"], 30)
             self.assertEqual(rows["rice"]["units_sold"], 90)
@@ -55,7 +55,7 @@ class KiranaQuantityTests(unittest.TestCase):
                 item = pipeline.CommandItem(action=action, item_name=name, quantity=2, unit=unit,
                                             price_per_unit=2 if action == "CREATE_ITEM" else None)
                 decision = pipeline.Decision(intent="INVENTORY_UPDATE", items=[item])
-                pipeline.execute_decision(decision, clause, [name], {name: unit})
+                pipeline.execute_decision(decision, clause, [name], {name: unit}, shop_id=1)
                 write.assert_not_called()
                 self.assertEqual(decision.intent, "INCOMPLETE_INPUT")
 
