@@ -327,6 +327,64 @@ class FixedCommandsTests(unittest.TestCase):
                 ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
             )
 
+    def test_hindi_subtraction_verbs_gatao_ghatao_and_multi_item(self):
+        self.assertIn("घटाओ", ai.SYSTEM_PROMPT)
+        self.assertIn("गटाओ", ai.SYSTEM_PROMPT)
+        self.assertEqual(ai.normalize_hindi_phonetics("10 kg दही गटाओ"), "10 kg दही घटाओ")
+        self.assertEqual(ai.normalize_hindi_numbers("5 kg चीनी घटा दो"), "5 kg चीनी घटा दो")
+
+        with patch.object(ai, "client", None):
+            # 1. Multi-item comma-separated subtraction with Whisper typo "गटाओ"
+            res = ai.run_ai_pipeline("10 kg दही गटाओ, 20 kg चावल गटाओ, 10 kg चीनी गटाओ", shop_id=1)
+            self.assertEqual(res["detected_lang"], "hi")
+            self.assertEqual(res["intent"], "INVENTORY_UPDATE")
+            inv = {r["item_name"]: r for r in res["inventory"]}
+            self.assertEqual(inv["curd"]["quantity"], 50.0)   # 60 - 10
+            self.assertEqual(inv["rice"]["quantity"], 60.0)   # 80 - 20
+            self.assertEqual(inv["sugar"]["quantity"], 90.0)  # 100 - 10
+            self.assertIn("Curd (-10 packets)", res["reply_local"])
+            self.assertIn("Rice (-20 kg)", res["reply_local"])
+            self.assertIn("Sugar (-10 kg)", res["reply_local"])
+
+            # 2. All single-item Devanagari, Hinglish, and English subtraction variants deduct (never add)
+            cases = [
+                ("5 kg चीनी घटा दो", "sugar", 85.0),
+                ("5 kg चीनी गटा दो", "sugar", 80.0),
+                ("5 kg sugar ghatao", "sugar", 75.0),
+                ("5 kg sugar gatao", "sugar", 70.0),
+                ("5 kg sugar kam karo", "sugar", 65.0),
+                ("5 L doodh nikalo", "milk", 55.0),
+                ("deduct 5 kg sugar", "sugar", 60.0),
+                ("subtract 5 L milk", "milk", 50.0),
+                ("minus 10 packets salt", "salt", 60.0),
+                ("reduce 5 kg rice", "rice", 55.0),
+            ]
+            for cmd, item_key, expected_qty in cases:
+                with self.subTest(cmd=cmd):
+                    r = ai.run_ai_pipeline(cmd, shop_id=1)
+                    inv = {row["item_name"]: row for row in r["inventory"]}
+                    self.assertEqual(inv[item_key]["quantity"], expected_qty)
+                    self.assertIn("(-", r["reply_local"])
+
+            # 3. Distinction: "Jaggery hatao" deletes row, while "ghatao" only deducts stock
+            ai.run_ai_pipeline("New item Jaggery 50 kg price 60", shop_id=1)
+            r_deduct = ai.run_ai_pipeline("10 kg Jaggery ghatao", shop_id=1)
+            inv = {row["item_name"]: row for row in r_deduct["inventory"]}
+            self.assertEqual(inv["jaggery"]["quantity"], 40.0)
+            r_remove = ai.run_ai_pipeline("Jaggery hatao", shop_id=1)
+            self.assertEqual(r_remove["intent"], "INVENTORY_REMOVE")
+            self.assertFalse(any(row["item_name"] == "jaggery" for row in r_remove["inventory"]))
+
+        # 4. Guard against LLM misclassifying "गटाओ" as ADD
+        wrong_decision = ai.Decision(
+            detected_lang="hi",
+            intent="INVENTORY_UPDATE",
+            items=[ai.CommandItem(action="ADD", item_name="Sugar", quantity=5.0, unit="kg", source_clause="5 kg चीनी गटाओ")],
+        )
+        res_guard = ai.execute_decision(wrong_decision, "5 kg चीनी गटाओ", shop_id=1)
+        self.assertIn("Sugar (-5 kg)", res_guard.grounded_reply)
+        self.assertEqual(next(r for r in db.read_inventory(1) if r["item_name"] == "sugar")["quantity"], 55.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,11 +64,11 @@ class RegionalPipelineTests(unittest.TestCase):
             )
 
     def test_hindi_sale_uses_quoted_verb_and_localized_database_result(self):
-        transcript = "2 किलो चीनी बेच दी"
+        transcript = "ग्राहक को 2 किलो चीनी बेची है"
         decision = pipeline.Decision(
             detected_lang="hi", intent="INVENTORY_UPDATE",
             items=[pipeline.CommandItem(action="SELL", item_name="cheeni", quantity=2,
-                                        source_name="चीनी", action_words="बेच दी", source_clause=transcript)],
+                                        source_name="चीनी", action_words="बेची है", source_clause=transcript)],
         )
         translated = "चीनी का स्टॉक अपडेट हुआ (-2 किलो)."
         def response(content):

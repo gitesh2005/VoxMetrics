@@ -190,12 +190,18 @@ def normalize_item_name(raw_name: Optional[str]) -> str:
 
 ACTION_VERBS = {
     "hi": {
-        "ADD": "add karo|daal do|badha do|aaya hai|aayi hai|aa gaye|stock mein jodo|jama karo|जोड़ो|जोड़ें|डाल दो|बढ़ा दो|आया है|आई है|आ गए|आ गया|आ गई|ऐड करो|एड करो",
-        "SELL": "bik gaya|bik gayi|bik gaye|becha|bech diya|kam karo|nikal gaya|grahak ko diya|big gaya|big gayi|big gaye|बिक गया|बिक गई|बिक गए|बिग गया|बिग गई|बिग गए|बेचा|बेच दिया|कम करो|ग्राहक को दिया",
+        "ADD": "add karo|daal do|badha do|aaya hai|aayi hai|aa gaye|stock mein jodo|jama karo|jodo|जोड़ो|जोड़ें|डाल दो|बढ़ा दो|आया है|आई है|आ गए|आ गया|आ गई|ऐड करो|एड करो",
+        "SELL": (
+            "bik gaya|bik gayi|bik gaye|bika|biki|bike|becha|bech diya|bech di|bech diye|"
+            "ghatao|gatao|ghata do|gata do|kam karo|kam kar do|nikalo|nikal do|nikal gaya|"
+            "grahak ko diya|big gaya|big gayi|big gaye|"
+            "बिक गया|बिक गई|बिक गए|बिका|बिकी|बिके|बिग गया|बिग गई|बिग गए|बेचा|बेच दिया|बेच दी|बेच दिए|"
+            "घटाओ|गटाओ|घटा दो|गटा दो|कम करो|कम कर दो|निकालो|निकाल दो|ग्राहक को दिया"
+        ),
     },
     "en": {
         "ADD": "add|restock|received",
-        "SELL": "sell|sold|deduct|subtract|remove|reduce|customer bought|customer purchased|customer took|to a customer|to the customer",
+        "SELL": "sell|sold|deduct|subtract|minus|remove|reduce|customer bought|customer purchased|customer took|to a customer|to the customer",
     },
 }
 
@@ -262,6 +268,8 @@ def normalize_hindi_phonetics(text: str) -> str:
         (r"(?<!\w)बिग\s*(?:गई|गयी)(?!\w)", "बिक गई"),
         (r"(?<!\w)बिग\s*गया(?!\w)", "बिक गया"),
         (r"(?<!\w)बिग\s*(?:गए|गये)(?!\w)", "बिक गए"),
+        (r"(?<!\w)गटाओ(?!\w)", "घटाओ"),
+        (r"(?<!\w)गटा\s*दो(?!\w)", "घटा दो"),
         (r"(?<!\w)दूद(?!\w)", "दूध"),
         (r"(?<!\w)चीनि(?!\w)", "चीनी"),
     ]
@@ -314,8 +322,8 @@ def normalize_hindi_numbers(text: str) -> str:
     for pattern, repl in compounds:
         res = re.sub(pattern, repl, res, flags=re.IGNORECASE)
 
-    # 2. Protect auxiliary/imperative verbs followed by do/दो (e.g. "kar do", "daal do", "डाल दो", "कर दो")
-    do_verb_pattern = r"(\b(?:kar|daal|badha|de|karna|rakh)\s+|(?:कर|डाल|बढ़ा|बढ़ा|दे|रख)\s+)?(?<!\w)(दो|do)(?!\w)"
+    # 2. Protect auxiliary/imperative verbs followed by do/दो (e.g. "kar do", "ghata do", "घटा दो", "कर दो")
+    do_verb_pattern = r"(\b(?:kar|daal|badha|de|karna|rakh|ghata|gata|nikal|hata)\s+|(?:कर|डाल|बढ़ा|बढ़ा|दे|रख|घटा|गटा|निकाल|हटा)\s+)?(?<!\w)(दो|do)(?!\w)"
     def _do_repl(m):
         prefix = m.group(1)
         if prefix:
@@ -537,7 +545,15 @@ Strict Rules:
    Use intent INVENTORY_UPDATE for single-item, multi-item, and mixed stock updates:
    - Include one entry per mentioned item in spoken order.
    - Assign ADD or SELL according to the verb governing each item's clause.
-     SELL verbs: "sell", "sold", "bik gaya", "bik gayi", "bik gaye", "बिक गया", "बिक गई", "बिक गए", "बिग गया", "बिग गई", "बेचा", "बेच दिया", "bech diya", "kam karo".
+     SELL / DEDUCT verbs (ALWAYS reduce stock, negative change, NEVER ADD):
+     "sell", "sold", "deduct", "subtract", "minus", "reduce", "bik gaya", "bik gayi", "bik gaye", "bika", "becha", "bech diya",
+     "ghatao", "gatao", "ghata do", "gata do", "kam karo", "nikalo",
+     "बिक गया", "बिक गई", "बिक गए", "बिका", "बिग गया", "बिग गई", "बेचा", "बेच दिया",
+     "घटाओ", "गटाओ" (Whisper phonetic typo for घटाओ), "घटा दो", "गटा दो", "कम करो", "कम कर दो", "निकालो", "निकाल दो".
+     IMPORTANT: Whenever a quantity + item is paired with "घटाओ" or "गटाओ" or "ghatao" or "gatao" or "kam karo",
+     it ALWAYS means subtract/deduct stock (action="SELL"), NEVER ADD (+).
+     For multi-item comma-separated subtraction commands (e.g. "10 kg दही गटाओ, 20 kg चावल गटाओ, 10 kg चीनी गटाओ"),
+     return action="SELL" for EVERY item in the list.
      ADD verbs: "add", "restock", "add karo", "daal do", "badha do", "aaya hai", "aayi hai", "आई है", "आया है", "जोड़ो", "ऐड करो".
    - Never guess quantity 1 or borrow another item's quantity. If quantity is missing or <= 0, return INCOMPLETE_INPUT.
 
@@ -564,9 +580,9 @@ SILENCE_HALLUCINATIONS = {
 }
 
 WHISPER_PROMPT = (
-    "Add, Sell, New item, Naya item, Remove item, Remove customer, hatao, price, rate, "
+    "Add, Sell, Deduct, Subtract, Reduce, New item, Naya item, Remove item, Remove customer, hatao, price, rate, "
     "udhaar, jama, Sugar, Curd, Milk, Oil, Rice, Salt, Jaggery, "
-    "बिक गया, बिक गई, बेच दिया, आया है, आई है, add karo, दूध, दही, मट्ठा, चीनी, तेल, चावल, नमक, गुड़, उधार, जमा"
+    "बिक गया, बिक गई, बेच दिया, घटाओ, कम करो, निकालो, आया है, आई है, add karo, दूध, दही, मट्ठा, चीनी, तेल, चावल, नमक, गुड़, उधार, जमा"
 )
 
 CHAT_MODELS = [
@@ -1074,6 +1090,9 @@ def execute_decision(decision: Decision, transcript: Optional[str] = None,
                     action = _checked_sale(item, transcript, len(decision.items) == 1, decision.detected_lang)
                     if action == "ADD" and decision.intent == "SELL_ITEM":
                         decision.intent = "INVENTORY_UPDATE"
+                elif action == "ADD" and transcript is not None:
+                    if _checked_sale(item, transcript, len(decision.items) == 1, decision.detected_lang) == "SELL":
+                        action = "SELL"
                 if action is None:
                     decision.intent = "INCOMPLETE_INPUT"
                     prompts = {
@@ -1448,6 +1467,51 @@ def _normalize_customer_name(raw_name: str) -> str:
     return cleaned
 
 
+_DEDUCT_PREFIX = r"sell|sold|deduct|subtract|minus|reduce"
+_DEDUCT_SUFFIX = (
+    r"bik\s+gay[aei]|bika|biki|bike|becha|bech\s+diy[aei]|"
+    r"ghatao|gatao|ghata\s+do|gata\s+do|kam\s+karo|kam\s+kar\s+do|nikalo|nikal\s+do|"
+    r"बिक\s+गया|बिक\s+गई|बिक\s+गए|बिका|बिकी|बिके|बेचा|बेच\s+दिया|बेच\s+दी|बेच\s+दिए|"
+    r"घटाओ|गटाओ|घटा\s+दो|गटा\s+दो|कम\s+करो|कम\s+कर\s+दो|निकालो|निकाल\s+दो"
+)
+_ADD_SUFFIX = r"add\s+karo|ऐड\s+करो|एड\s+करो|jodo|जोड़ो"
+
+
+def _parse_stock_clause(clause: str) -> tuple[Optional[CommandItem], Optional[str]]:
+    """Parse a single fixed ADD or SELL/DEDUCT stock clause."""
+    part = re.sub(r"[.!?।]+$", "", clause.strip()).strip()
+    if not part:
+        return None, None
+    specs = [
+        ("ADD", "en", rf"^(?P<verb>add)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$"),
+        ("ADD", "hi", rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>{_ADD_SUFFIX})$"),
+        ("SELL", "en", rf"^(?P<verb>{_DEDUCT_PREFIX})\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$"),
+        ("SELL", "hi", rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>{_DEDUCT_SUFFIX})$"),
+    ]
+    for action, lang, pattern in specs:
+        m = re.match(pattern, part, re.I)
+        if not m:
+            continue
+        raw_item = " ".join(m.group("item").split())
+        if re.search(r"[,;।|]|\b(?:and|aur|price|rate|rupees|rupaye)\b|और|रेट|प्राइस|दाम|रुपये|रुपए|रुपे", raw_item, re.I):
+            continue
+        canonical = normalize_item_name(raw_item)
+        if canonical and canonical.isascii():
+            qty, unit = _resolve_qty_and_unit(m.group("qty"), m.group("unit"), canonical)
+            if qty is not None and unit is not None:
+                return CommandItem(
+                    action=action,
+                    item_name=canonical,
+                    quantity=qty,
+                    unit=unit,
+                    source_name=raw_item,
+                    action_words=m.group("verb"),
+                    source_clause=part,
+                    quantity_words=f"{m.group('qty')} {m.group('unit')}",
+                ), lang
+    return None, None
+
+
 def parse_fixed_command(transcript: str) -> Optional[Decision]:
     """Deterministically parse the fixed short command patterns for Hindi/Hinglish and English."""
     if not transcript or not transcript.strip():
@@ -1480,7 +1544,7 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
                     phone_number=phone,
                 )
 
-    # 1b. Remove Inventory Item: "Remove item <item>" or "<item> hatao"
+    # 1b. Remove Inventory Item (WITHOUT quantity): "Remove item <item>" or "<item> hatao"
     for pattern, lang in [
         (r"^remove\s+item\s+(?P<item>.+?)$", "en"),
         (r"^(?P<item>.+?)\s+(?:hatao|hatado|hata\s+do|हटाओ|हटा\s+दो)$", "hi"),
@@ -1488,7 +1552,7 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
         m = re.match(pattern, cleaned, re.I)
         if m:
             raw_item = " ".join(m.group("item").split())
-            if lang == "hi" and re.search(r"\b\d{4}\b|\b\d{10}\b", raw_item):
+            if lang == "hi" and (_QUANTITY_PHRASE.search(raw_item) or re.search(r"\b\d{4}\b|\b\d{10}\b", raw_item)):
                 continue
             canonical = normalize_item_name(raw_item)
             if canonical and canonical.isascii():
@@ -1534,9 +1598,6 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
             )
 
     # 3. New Item / Add with explicit price (create/upsert):
-    #    - "New item <item> <qty> <unit> price <price>" / "Naya item <item> <qty> <unit> rate <price>"
-    #    - "Add <qty> <unit> <item>, price <price> rupees" / "Add <qty> <unit> <item> <price> rupees"
-    #    - "<qty> <unit> <item> price/rate <price> add karo / jodo / जोड़ो"
     _CURRENCY_PRICE = r"(?:₹\s*|rs\.?\s*)?(?P<price2>\d+(?:\.\d{1,2})?)\s*(?:rupees|rupaye|rs\.?|रुपये|रुपए|रुपे)"
     for pattern, lang in [
         (
@@ -1587,65 +1648,29 @@ def parse_fixed_command(transcript: str) -> Optional[Decision]:
                         )],
                     )
 
-    # 4. Stock Add (existing item, without price):
-    #    - "Add <qty> <unit> <item>"
-    #    - "<qty> <unit> <item> add karo / jodo / जोड़ो"
-    for pattern, lang in [
-        (rf"^(?P<verb>add)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$", "en"),
-        (rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>add\s+karo|ऐड\s+करो|एड\s+करो|jodo|जोड़ो)$", "hi"),
-    ]:
-        m = re.match(pattern, cleaned, re.I)
-        if m:
-            raw_item = " ".join(m.group("item").split())
-            if re.search(r"[,;।|]|\b(?:and|aur|price|rate|rupees|rupaye)\b|और|रेट|प्राइस|दाम|रुपये|रुपए|रुपे", raw_item, re.I):
-                continue
-            canonical = normalize_item_name(raw_item)
-            if canonical and canonical.isascii():
-                qty, unit = _resolve_qty_and_unit(m.group("qty"), m.group("unit"), canonical)
-                if qty is not None and unit is not None:
-                    return Decision(
-                        detected_lang=lang,
-                        intent="INVENTORY_UPDATE",
-                        items=[CommandItem(
-                            action="ADD",
-                            item_name=canonical,
-                            quantity=qty,
-                            unit=unit,
-                            source_name=raw_item,
-                            action_words=m.group("verb"),
-                            source_clause=norm,
-                            quantity_words=f"{m.group('qty')} {m.group('unit')}",
-                        )],
-                    )
+    # 4 & 5. Single-item or multi-item ADD / SELL (deduct/subtract) stock commands
+    item, lang = _parse_stock_clause(cleaned)
+    if item is not None:
+        return Decision(detected_lang=lang or "hi", intent="INVENTORY_UPDATE", items=[item])
 
-    # 5. Stock Sell (deduct): "Sell <qty> <unit> <item>" or "<qty> <unit> <item> bik gaya"
-    for pattern, lang in [
-        (rf"^(?P<verb>sell)\s+(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)$", "en"),
-        (rf"^(?P<qty>{_QTY_TOKEN})\s*(?P<unit>{_UNIT_TOKEN})\s+(?P<item>.+?)\s+(?P<verb>bik\s+gay[aei]|बिक\s+गया|बिक\s+गई|बिक\s+गए)$", "hi"),
-    ]:
-        m = re.match(pattern, cleaned, re.I)
-        if m:
-            raw_item = " ".join(m.group("item").split())
-            if re.search(r"[,;।|]|\b(?:and|aur)\b|और", raw_item, re.I):
-                continue
-            canonical = normalize_item_name(raw_item)
-            if canonical and canonical.isascii():
-                qty, unit = _resolve_qty_and_unit(m.group("qty"), m.group("unit"), canonical)
-                if qty is not None and unit is not None:
-                    return Decision(
-                        detected_lang=lang,
-                        intent="INVENTORY_UPDATE",
-                        items=[CommandItem(
-                            action="SELL",
-                            item_name=canonical,
-                            quantity=qty,
-                            unit=unit,
-                            source_name=raw_item,
-                            action_words=m.group("verb"),
-                            source_clause=norm,
-                            quantity_words=f"{m.group('qty')} {m.group('unit')}",
-                        )],
-                    )
+    clauses = [
+        p.strip()
+        for p in re.split(r"[,;।|]+|\s+\b(?:and|aur)\b\s+|\s+(?:और|तथा|एवं)\s+", cleaned, flags=re.I)
+        if p.strip()
+    ]
+    if len(clauses) >= 2:
+        parsed_items = []
+        langs = []
+        for clause in clauses:
+            c_item, c_lang = _parse_stock_clause(clause)
+            if c_item is None:
+                parsed_items = []
+                break
+            parsed_items.append(c_item)
+            langs.append(c_lang)
+        if parsed_items:
+            detected_lang = "hi" if "hi" in langs else "en"
+            return Decision(detected_lang=detected_lang, intent="INVENTORY_UPDATE", items=parsed_items)
 
     # 6. Rate / Price Update: "<item> rate/price <price>" or "<item> rate/price <price> karo"
     for pattern, lang in [
