@@ -22,7 +22,7 @@ class RegionalPipelineTests(unittest.TestCase):
             self.assertEqual(pipeline.call_groq_chat(messages), "completed")
             for call, model in zip(
                 create.call_args_list,
-                ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "openai/gpt-oss-20b"],
+                ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
                 strict=True,
             ):
                 self.assertEqual(call.kwargs, dict(model=model, messages=messages, temperature=0.0,

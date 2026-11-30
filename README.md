@@ -76,9 +76,9 @@ India is home to over **12 million Kirana stores** (local mom-and-pop grocery sh
                                ▼  (Deduplicated Clean Transcript)
    ┌────────────────────────────────────────────────────────┐
    │ [3] Structured Reasoning & Translation Engine          │
-   │  - Groq LLM (openai/gpt-oss-120b / qwen/qwen3.6-27b /  │
+   │  - Groq LLM (openai/gpt-oss-120b / qwen/qwen3.8-27b /  │
    │    openai/gpt-oss-20b rate-limit fallback hierarchy)   │
-   │  - Open-Vocabulary Regional Grocery Translation       │
+   │  - Open-Vocabulary Hindi/English Grocery Translation   │
    │  - Strict Pydantic JSON Contract (Decision Schema)     │
    └────────────────────────────────────────────────────────┘
                                │
@@ -213,7 +213,7 @@ Regular expressions and mathematical multipliers ensure zero arithmetic hallucin
 | **ASGI Web Server** | [Uvicorn](https://www.uvicorn.org/) | `0.54.0` | Production ASGI web server |
 | **Database** | [SQLite3](https://www.sqlite.org/) | Embedded | Multi-tenant schema with `shop_id` scoping & authorizer firewall |
 | **Speech-to-Text** | [Groq Whisper](https://console.groq.com/) | `whisper-large-v3` | High-speed multilingual Indian accent speech recognition |
-| **Reasoning Engine** | [Groq Chat Completions](https://console.groq.com/) | `openai/gpt-oss-120b` / `qwen/qwen3.6-27b` / `openai/gpt-oss-20b` | Structured JSON extraction with multi-model rate-limit fallback |
+| **Reasoning Engine** | [Groq Chat Completions](https://console.groq.com/) | `openai/gpt-oss-120b` / `qwen/qwen3.8-27b` / `openai/gpt-oss-20b` | Structured JSON extraction with multi-model rate-limit fallback |
 | **Text-to-Speech (TTS)** | [gTTS](https://github.com/pndurette/gTTS) | `2.5.4` | Regional Indian language speech synthesis with ISO routing |
 | **Audio Processing** | Web Audio API | Browser Native | 16-bit uncompressed PCM WAV encoding @ 44.1/48 kHz, AnalyserNode RMS meter |
 | **Frontend UI** | HTML5 / CSS3 / Vanilla JS | ES6+ | Zero-framework responsive counter UI with multi-tab storage synchronization |

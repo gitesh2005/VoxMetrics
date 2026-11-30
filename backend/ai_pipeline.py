@@ -571,7 +571,7 @@ WHISPER_PROMPT = (
 
 CHAT_MODELS = [
     "openai/gpt-oss-120b",
-    "qwen/qwen3.6-27b",
+    "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
 ]
 
@@ -1332,28 +1332,46 @@ def generate_tts_base64(text: str, lang: str) -> str:
     return ""
 
 
+def extract_json_content(raw_text: str) -> str:
+    """Strip <think>...</think> reasoning blocks and markdown code fences before JSON parsing."""
+    if not raw_text:
+        return ""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.S | re.I).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    return cleaned
+
+
 def call_groq_chat(messages):
+    """Call Groq chat completions across the active fallback chain."""
+    if not client:
+        raise RuntimeError("Configure GROQ_API_KEY to process commands.")
     last_err = None
     for model_name in CHAT_MODELS:
         try:
-            return client.chat.completions.create(
+            resp = client.chat.completions.create(
                 model=model_name,
                 response_format={"type": "json_object"},
                 temperature=0.0,
                 messages=messages,
             )
-        except GroqError as e:
+            if hasattr(resp, "choices") and resp.choices:
+                raw_content = resp.choices[0].message.content or ""
+                cleaned = extract_json_content(raw_content)
+                json.loads(cleaned)
+                resp.choices[0].message.content = cleaned
+            return resp
+        except (GroqError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as e:
             err_str = str(e).lower()
             status = getattr(e, "status_code", None)
-            if status in (404, 429, 500, 502, 503):
-                logger.warning("Model %s returned %s, falling back", model_name, status)
-                last_err = e
-                continue
-            if any(tok in err_str for tok in ("model_not_found", "does not exist", "rate_limit", "rate limit")):
-                logger.warning("Model %s failed (%s), falling back", model_name, err_str[:80])
-                last_err = e
-                continue
-            raise
+            if isinstance(e, GroqError) and status not in (None, 404, 429, 500, 502, 503, 504) and not any(
+                tok in err_str for tok in ("model_not_found", "does not exist", "rate_limit", "rate limit", "timeout", "timed out")
+            ):
+                raise
+            logger.warning("Groq model %s failed (%s), falling back", model_name, str(e)[:120])
+            last_err = e
+            continue
+
     if last_err:
         raise last_err
     raise RuntimeError("No Groq chat model available.")
@@ -1378,7 +1396,7 @@ def _localize_result(reply: str, transcript: str, lang: str) -> str:
                 {"transcript": transcript, "result": reply}, ensure_ascii=False
             )},
         ])
-        translated = json.loads(completion.choices[0].message.content)["reply_local"]
+        translated = json.loads(extract_json_content(completion.choices[0].message.content or ""))["reply_local"]
         figures = r"[+-]?\d+(?:\.\d+)?"
         if (isinstance(translated, str) and translated.strip()
                 and re.findall(figures, translated) == re.findall(figures, reply)):
@@ -1673,7 +1691,7 @@ def run_ai_pipeline(transcript: str, shop_id: int):
             {"role": "system", "content": SYSTEM_PROMPT + "\nexisting_items = " + json.dumps(existing_items)},
             {"role": "user", "content": json.dumps({"inventory": inventory, "transcript": transcript})},
         ])
-        decision = Decision.model_validate_json(completion.choices[0].message.content or "")
+        decision = Decision.model_validate_json(extract_json_content(completion.choices[0].message.content or ""))
 
     exec_res = execute_decision(decision, transcript, existing_items, inventory_units, shop_id=shop_id)
 

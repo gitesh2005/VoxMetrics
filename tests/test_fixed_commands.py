@@ -224,9 +224,10 @@ class FixedCommandsTests(unittest.TestCase):
         self.assertIn('autocomplete="new-password"', index_html)
 
     def test_chat_models_and_extended_fast_path_variants(self):
+        self.assertFalse(hasattr(ai, "OPENROUTER_API_KEY"))
         self.assertEqual(
             ai.CHAT_MODELS,
-            ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "openai/gpt-oss-20b"],
+            ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
         )
 
         with patch.object(ai, "client", None):
@@ -293,6 +294,38 @@ class FixedCommandsTests(unittest.TestCase):
         inv = {r["item_name"]: r for r in db.read_inventory(1)}
         self.assertIn("cashew", inv)
         self.assertEqual((inv["cashew"]["quantity"], inv["cashew"]["price"]), (5.0, 900.0))
+
+    def test_groq_reasoning_strip_and_fallback_chain(self):
+        from types import SimpleNamespace
+
+        messages = [{"role": "user", "content": "hi"}]
+        bad_json = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="<think>oops</think>not json"))])
+        qwen_think_json = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(
+                content='<think>\nreasoning...\n</think>\n```json\n{"detected_lang":"en","intent":"NOISE_ERROR"}\n```'
+            ))]
+        )
+        backup_json = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))])
+
+        with patch.object(ai, "client") as groq_client, self.assertLogs("voxmetrics"):
+            # Primary emits invalid JSON -> falls back to qwen/qwen3.8-27b which emits <think>+fence JSON
+            groq_client.chat.completions.create.side_effect = [bad_json, qwen_think_json]
+            res1 = ai.call_groq_chat(messages)
+            self.assertEqual(res1.choices[0].message.content, '{"detected_lang":"en","intent":"NOISE_ERROR"}')
+            self.assertEqual(
+                [c.kwargs["model"] for c in groq_client.chat.completions.create.call_args_list],
+                ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+            )
+
+            # Timeout on primary + fallback 1 -> falls back to openai/gpt-oss-20b
+            groq_client.chat.completions.create.reset_mock()
+            groq_client.chat.completions.create.side_effect = [TimeoutError("t1"), TimeoutError("t2"), backup_json]
+            res2 = ai.call_groq_chat(messages)
+            self.assertEqual(res2.choices[0].message.content, '{"ok": true}')
+            self.assertEqual(
+                [c.kwargs["model"] for c in groq_client.chat.completions.create.call_args_list],
+                ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
+            )
 
 
 if __name__ == "__main__":
