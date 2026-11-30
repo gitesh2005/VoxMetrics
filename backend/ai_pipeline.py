@@ -24,7 +24,8 @@ from .database import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
-api_key = os.getenv("GROQ_API_KEY")
+MISSING_GROQ_KEY = "GROQ_API_KEY not set — add your key in .env for AI voice transcription, or use text commands."
+api_key = os.getenv("GROQ_API_KEY", "").strip()
 client = Groq(api_key=api_key, timeout=30, max_retries=1) if api_key else None
 logger = logging.getLogger("voxmetrics")
 
@@ -1364,7 +1365,7 @@ def extract_json_content(raw_text: str) -> str:
 def call_groq_chat(messages):
     """Call Groq chat completions across the active fallback chain."""
     if not client:
-        raise RuntimeError("Configure GROQ_API_KEY to process commands.")
+        raise RuntimeError(MISSING_GROQ_KEY)
     last_err = None
     for model_name in CHAT_MODELS:
         try:
@@ -1710,8 +1711,6 @@ def run_ai_pipeline(transcript: str, shop_id: int):
     decision = parse_fixed_command(transcript)
     used_fixed_parser = decision is not None
     if decision is None:
-        if not client:
-            raise RuntimeError("Configure GROQ_API_KEY to process commands.")
         completion = call_groq_chat([
             {"role": "system", "content": SYSTEM_PROMPT + "\nexisting_items = " + json.dumps(existing_items)},
             {"role": "user", "content": json.dumps({"inventory": inventory, "transcript": transcript})},
@@ -1752,7 +1751,7 @@ def process_voice_command(audio_bytes: bytes, filename: str, content_type: str, 
     """Transcribe audio with Groq Whisper (confidence gate + deduplication),
     run the AI pipeline, and generate gTTS audio."""
     if not client:
-        raise RuntimeError("Configure GROQ_API_KEY to process voice commands.")
+        raise RuntimeError(MISSING_GROQ_KEY)
 
     # ---------------------------------------------------------
     # Layer 1: Whisper Confidence Gate & Deduplication
