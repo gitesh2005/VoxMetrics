@@ -217,9 +217,9 @@ class FixedCommandsTests(unittest.TestCase):
             self.assertIn(f'data-cmd="{chip}"', khata_html)
         self.assertNotIn("Rahul 7890 ki detail nikalo", khata_html)
 
-        self.assertEqual(index_html.count('autocomplete="username tel"'), 2)
+        self.assertEqual(index_html.count('autocomplete="username"'), 2)
         self.assertIn('autocomplete="current-password"', index_html)
-        self.assertIn('autocomplete="one-time-code"', index_html)
+        self.assertNotIn('autocomplete="one-time-code"', index_html)
         self.assertIn('autocomplete="organization"', index_html)
         self.assertIn('autocomplete="new-password"', index_html)
 

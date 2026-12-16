@@ -180,6 +180,99 @@ class MultiTenantIsolationTests(unittest.TestCase):
             self.assertEqual(len(demo_inv["khata"]), 3)
             self.assertTrue(any(item["units_sold"] > 0 for item in demo_inv["inventory"]))
 
+    def test_direct_signup_with_email_username_phone_and_persistent_sessions(self):
+        with TestClient(main.app) as client:
+            # 1. Direct email signup without OTP
+            email_res = client.post("/api/auth/register", json={
+                "identifier": "Rahul.Shop@Example.COM",
+                "shop_name": "Rahul Supermart",
+                "password": "password123",
+            })
+            self.assertEqual(email_res.status_code, 200)
+            email_token = email_res.json()["token"]
+
+            # Login case-insensitively with email
+            login_email = client.post("/api/auth/login", json={
+                "identifier": "rahul.shop@example.com",
+                "password": "password123",
+            })
+            self.assertEqual(login_email.status_code, 200)
+            self.assertEqual(login_email.json()["shop_name"], "Rahul Supermart")
+
+            # Duplicate email rejected with 409
+            dup_email = client.post("/api/auth/register", json={
+                "identifier": "rahul.shop@example.com",
+                "shop_name": "Duplicate",
+                "password": "password123",
+            })
+            self.assertEqual(dup_email.status_code, 409)
+
+            # 2. Direct username signup without OTP
+            user_res = client.post("/api/auth/register", json={
+                "identifier": "anita_kirana",
+                "shop_name": "Anita Store",
+                "password": "pass1234",
+            })
+            self.assertEqual(user_res.status_code, 200)
+            login_user = client.post("/api/auth/login", json={
+                "identifier": "ANITA_KIRANA",
+                "password": "pass1234",
+            })
+            self.assertEqual(login_user.status_code, 200)
+            self.assertEqual(login_user.json()["shop_name"], "Anita Store")
+
+            # 3. Direct phone signup with +91 formatting without OTP
+            phone_res = client.post("/api/auth/register", json={
+                "identifier": "+91 98765-00112",
+                "shop_name": "Verma Mart",
+                "password": "pass1234",
+            })
+            self.assertEqual(phone_res.status_code, 200)
+            login_phone = client.post("/api/auth/login", json={
+                "identifier": "9876500112",
+                "password": "pass1234",
+            })
+            self.assertEqual(login_phone.status_code, 200)
+
+            # 4. Short password and invalid identifier rejected with 400
+            self.assertEqual(client.post("/api/auth/register", json={
+                "identifier": "bad_pass_user",
+                "shop_name": "Test",
+                "password": "12",
+            }).status_code, 400)
+            self.assertEqual(client.post("/api/auth/register", json={
+                "identifier": "12345",
+                "shop_name": "Test",
+                "password": "pass1234",
+            }).status_code, 400)
+
+            # 5. Sessions are persisted in SQLite and survive across client instances
+            with TestClient(main.app) as fresh_client:
+                res = fresh_client.get("/api/inventory", headers={"Authorization": f"Bearer {email_token}"})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.json()["shop_name"], "Rahul Supermart")
+
+    def test_legacy_shops_table_migrates_for_username_signup(self):
+        with tempfile.TemporaryDirectory() as legacy_dir:
+            legacy_db = Path(legacy_dir) / "legacy.db"
+            with closing(sqlite3.connect(legacy_db)) as conn, conn:
+                conn.execute("""CREATE TABLE shops (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    phone TEXT UNIQUE NOT NULL,
+                    shop_name TEXT,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+                conn.execute(
+                    "INSERT INTO shops(id,phone,shop_name,password_hash) VALUES (1,?,?,?)",
+                    ("9876543210", "Gupta Kirana Store", db.password_hash("1234")),
+                )
+            with patch.object(db, "DATA_DIR", Path(legacy_dir)), patch.object(db, "DB_PATH", legacy_db):
+                db.init_db()
+                new_id = db.register_shop("migrated@example.com", "Migrated Shop", "pass1234")
+                self.assertGreater(new_id, 1)
+                self.assertIsNotNone(db.authenticate_shop("9876543210", "1234"))
+                self.assertIsNotNone(db.authenticate_shop("migrated@example.com", "pass1234"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -61,10 +61,10 @@
       <!-- ── Owner Login Form ── -->
       <form id="ownerForm" novalidate>
         <div class="form-field">
-          <label class="field-label" for="owner-phone">Phone number</label>
-          <input class="field-input" id="owner-phone" name="phone" type="tel"
-                 autocomplete="username tel" maxlength="10" pattern="[0-9]{10}"
-                 placeholder="10-digit mobile number" required>
+          <label class="field-label" for="owner-identifier">Email, username, or phone</label>
+          <input class="field-input" id="owner-identifier" name="identifier" type="text"
+                 autocomplete="username" maxlength="128"
+                 placeholder="Email, username, or 10-digit phone" required>
         </div>
 
         <div class="form-field">
@@ -95,47 +95,39 @@
         </div>
       </form>
 
-      <!-- ── Signup Form ── -->
+      <!-- ── Direct Signup Form ── -->
       <form id="signupForm" hidden novalidate>
         <div class="form-field">
-          <label class="field-label" for="signup-phone">Store phone number</label>
-          <input class="field-input" id="signup-phone" name="phone" type="tel"
-                 autocomplete="username tel" maxlength="10" pattern="[0-9]{10}"
-                 placeholder="10-digit mobile number" required>
+          <label class="field-label" for="signup-shopname">Shop name</label>
+          <input class="field-input" id="signup-shopname" name="shop_name"
+                 autocomplete="organization" maxlength="100" placeholder="e.g. Sharma General Store" required>
         </div>
 
-        <label hidden id="otpStep" class="form-field">
-          <span class="field-label">4-digit OTP</span>
-          <input class="field-input otp-input" name="otp" inputmode="numeric"
-                 autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}"
-                 placeholder="· · · ·">
-        </label>
+        <div class="form-field">
+          <label class="field-label" for="signup-identifier">Email, username, or phone</label>
+          <input class="field-input" id="signup-identifier" name="identifier" type="text"
+                 autocomplete="username" maxlength="128"
+                 placeholder="e.g. rahul@gmail.com or 9876543210" required>
+        </div>
 
-        <div hidden id="passwordStep" class="password-step-fields">
-          <div class="form-field">
-            <label class="field-label" for="signup-shopname">Shop name</label>
-            <input class="field-input" id="signup-shopname" name="shop_name"
-                   autocomplete="organization" maxlength="100" placeholder="e.g. Sharma General Store">
-          </div>
-          <div class="form-field">
-            <label class="field-label" for="signup-password">Set password</label>
-            <div class="input-wrap">
-              <input class="field-input" id="signup-password" name="password" type="password"
-                     autocomplete="new-password" maxlength="256" placeholder="Create a secure password">
-              <button type="button" class="eye-toggle" aria-label="Show password" data-target="signup-password">
-                <svg class="eye-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                <svg class="eye-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-              </button>
-            </div>
+        <div class="form-field">
+          <label class="field-label" for="signup-password">Create password</label>
+          <div class="input-wrap">
+            <input class="field-input" id="signup-password" name="password" type="password"
+                   autocomplete="new-password" minlength="4" maxlength="256"
+                   placeholder="At least 4 characters" required>
+            <button type="button" class="eye-toggle" aria-label="Show password" data-target="signup-password">
+              <svg class="eye-icon eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="eye-icon eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
           </div>
         </div>
 
-        <button class="cta-btn" type="submit" id="signupNext">Send OTP</button>
+        <button class="cta-btn" type="submit" id="signupNext">Create Account &amp; Open Store</button>
       </form>
 
-      <!-- Feedback & OTP toast -->
+      <!-- Feedback -->
       <p id="authFeedback" class="auth-feedback" role="alert"></p>
-      <div id="smsToast" class="sms-toast" role="status" hidden></div>
 
     </section>
   </div>
@@ -260,6 +252,6 @@
       btn.querySelector('.eye-closed').style.display = isPassword ? '' : 'none';
     });
   </script>
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

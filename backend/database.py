@@ -1,10 +1,12 @@
 import hashlib
 import hmac
+import os
 import secrets
 import logging
 import math
 import re
 import sqlite3
+import time
 import unicodedata
 from contextlib import closing
 from pathlib import Path
@@ -12,8 +14,8 @@ from typing import NamedTuple
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
-DB_PATH = DATA_DIR / "voxmetrics.db"
+DATA_DIR = Path(os.environ.get("DATA_DIR") or (PROJECT_ROOT / "data"))
+DB_PATH = Path(os.environ.get("DB_PATH") or (DATA_DIR / "voxmetrics.db"))
 logger = logging.getLogger("voxmetrics")
 
 SEED_INVENTORY = (
@@ -28,20 +30,49 @@ SEED_INVENTORY = (
 )
 
 
+def normalize_login_identifier(identifier: str) -> tuple[str | None, str | None]:
+    """Normalize a login credential into (phone, username), where exactly one is set."""
+    raw = (identifier or "").strip()
+    if not raw:
+        raise ValueError("Enter an email, username, or 10-digit phone number.")
+    if "@" in raw:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", raw):
+            raise ValueError("Enter a valid email address.")
+        return None, raw.lower()
+    if re.fullmatch(r"[\d\s+\-().]+", raw):
+        digits = re.sub(r"\D", "", raw)
+        if len(digits) == 12 and digits.startswith("91"):
+            digits = digits[2:]
+        elif len(digits) == 11 and digits.startswith("0"):
+            digits = digits[1:]
+        if len(digits) != 10:
+            raise ValueError("Enter a valid 10-digit phone number, email address, or username.")
+        return digits, None
+    if not re.fullmatch(r"[A-Za-z0-9._-]{3,64}", raw) or not any(ch.isalnum() for ch in raw):
+        raise ValueError("Username must be 3-64 characters using letters, numbers, '.', '_' or '-'.")
+    return None, raw.lower()
+
+
 def password_hash(password, salt=None):
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(hashlib.sha256().name, password.encode(), bytes.fromhex(salt), 310_000)
     return f"{salt}:{digest.hex()}"
 
 
-def find_shop(phone):
+def find_shop(identifier):
+    try:
+        phone, username = normalize_login_identifier(identifier)
+    except ValueError:
+        return None
     with closing(sqlite3.connect(DB_PATH)) as db:
         db.row_factory = sqlite3.Row
-        return db.execute("SELECT * FROM shops WHERE phone=?", (phone,)).fetchone()
+        if phone:
+            return db.execute("SELECT * FROM shops WHERE phone=?", (phone,)).fetchone()
+        return db.execute("SELECT * FROM shops WHERE LOWER(username)=LOWER(?)", (username,)).fetchone()
 
 
-def authenticate_shop(phone, password):
-    shop = find_shop(phone)
+def authenticate_shop(identifier, password):
+    shop = find_shop(identifier)
     if shop and hmac.compare_digest(shop["password_hash"], password_hash(password, shop["password_hash"].split(":")[0])):
         return shop
     return None
@@ -63,23 +94,82 @@ def seed_new_shop(shop_id: int, db=None):
         _log_activity(db, action, "Welcome to VoxMetrics. Your shop ledger is ready.", "", shop_id)
 
 
-def register_shop(phone, shop_name, password) -> int:
+def register_shop(identifier, shop_name, password) -> int:
+    phone, username = normalize_login_identifier(identifier)
     digest = password_hash(password)
     with closing(sqlite3.connect(DB_PATH)) as db, db:
-        shop_id = db.execute("INSERT INTO shops(phone,shop_name,password_hash) VALUES (?,?,?)",
-                             (phone, shop_name, digest)).lastrowid
+        shop_id = db.execute(
+            "INSERT INTO shops(phone,username,shop_name,password_hash) VALUES (?,?,?,?)",
+            (phone, username, shop_name, digest),
+        ).lastrowid
         seed_new_shop(shop_id, db)
         return int(shop_id)
+
+
+def create_session(shop_id: int, shop_name: str, ttl_seconds: int = 12 * 3600) -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        db.execute(
+            "INSERT INTO sessions(token, shop_id, shop_name, expires_at) VALUES (?, ?, ?, ?)",
+            (token, shop_id, shop_name, now + ttl_seconds),
+        )
+    return token
+
+
+def get_session(token: str) -> tuple[int, str] | None:
+    if not token:
+        return None
+    now = time.time()
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.row_factory = sqlite3.Row
+        row = db.execute(
+            "SELECT shop_id, shop_name, expires_at FROM sessions WHERE token=?",
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        if float(row["expires_at"]) <= now:
+            db.execute("DELETE FROM sessions WHERE token=?", (token,))
+            return None
+        return int(row["shop_id"]), row["shop_name"]
+
+
+def delete_session(token: str) -> None:
+    if not token:
+        return
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
 
 
 def init_db():
     """Move existing single-store rows into the demo shop in one transaction."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DB_PATH)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS shops (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT UNIQUE NOT NULL, shop_name TEXT,
-            password_hash TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        shop_info = db.execute("PRAGMA table_info(shops)").fetchall()
+        shop_cols = {r[1]: r for r in shop_info}
+        if shop_info and ("username" not in shop_cols or shop_cols["phone"][3] == 1):
+            db.execute("ALTER TABLE shops RENAME TO shops_v1")
+            db.execute("""CREATE TABLE shops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT UNIQUE, username TEXT UNIQUE,
+                shop_name TEXT, password_hash TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            if "username" in shop_cols:
+                db.execute("""INSERT INTO shops(id,phone,username,shop_name,password_hash,created_at)
+                              SELECT id,phone,username,shop_name,password_hash,created_at FROM shops_v1""")
+            else:
+                db.execute("""INSERT INTO shops(id,phone,shop_name,password_hash,created_at)
+                              SELECT id,phone,shop_name,password_hash,created_at FROM shops_v1""")
+            db.execute("DROP TABLE shops_v1")
+        else:
+            db.execute("""CREATE TABLE IF NOT EXISTS shops (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT UNIQUE, username TEXT UNIQUE,
+                shop_name TEXT, password_hash TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS sessions (
+            token TEXT PRIMARY KEY, shop_id INTEGER NOT NULL, shop_name TEXT NOT NULL,
+            expires_at REAL NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
         if not db.execute("SELECT 1 FROM shops WHERE id=1").fetchone():
             db.execute("INSERT INTO shops(id,phone,shop_name,password_hash) VALUES (1,?,?,?)",
                        ("9876543210", "Gupta Kirana Store", password_hash("1234")))

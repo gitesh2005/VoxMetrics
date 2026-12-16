@@ -25,13 +25,17 @@ from .ai_pipeline import (
 )
 from .database import (
     authenticate_shop,
+    create_session,
     delete_khata_customer,
+    delete_session,
     find_shop,
     get_customer,
     get_khata_ledger,
     get_recent_logs,
+    get_session,
     init_db,
     log_khata_activity,
+    normalize_login_identifier,
     read_inventory,
     register_shop,
 )
@@ -74,17 +78,25 @@ class PhoneInput(BaseModel):
     phone: str = Field(pattern=r"^[0-9]{10}$", min_length=10, max_length=10)
 
 
-class LoginInput(PhoneInput):
+class LoginInput(BaseModel):
+    identifier: str | None = Field(default=None, min_length=1, max_length=128)
+    phone: str | None = Field(default=None, min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=256)
+
+    def resolved_identifier(self) -> str:
+        value = (self.identifier if self.identifier is not None else self.phone) or ""
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter your email, username, or phone number.")
+        return value
 
 
 class Registration(LoginInput):
-    otp: str = Field(pattern=r"^[0-9]{4}$")
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
     shop_name: str = Field(min_length=1, max_length=100)
 
 
 otps = {}
-sessions = {}
 auth_lock = Lock()
 PUBLIC_AUTH = {"/api/auth/send-otp", "/api/auth/login", "/api/auth/register"}
 
@@ -94,14 +106,10 @@ async def require_shop(request: Request, call_next):
     path = request.url.path.rstrip("/")
     if path.startswith("/api/") and path not in PUBLIC_AUTH and request.method != "OPTIONS":
         scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-        with auth_lock:
-            session = sessions.get(token) if scheme.lower() == "bearer" else None
-            if session and session[2] <= time.monotonic():
-                sessions.pop(token, None)
-                session = None
+        session = get_session(token) if scheme.lower() == "bearer" else None
         if not session:
             return JSONResponse({"detail": "Sign in to unlock the counter."}, status_code=401)
-        request.state.shop_id, request.state.shop_name = session[:2]
+        request.state.shop_id, request.state.shop_name = session
         request.state.token = token
     response = await call_next(request)
     if path.startswith("/api/"):
@@ -110,9 +118,7 @@ async def require_shop(request: Request, call_next):
 
 
 def start_session(shop_id, shop_name):
-    token = secrets.token_urlsafe(32)
-    with auth_lock:
-        sessions[token] = (shop_id, shop_name, time.monotonic() + 12 * 3600)
+    token = create_session(shop_id, shop_name)
     return {"token": token, "shop_name": shop_name}
 
 
@@ -129,30 +135,42 @@ def register(body: Registration):
     name = body.shop_name.strip()
     if not name or not body.password.strip():
         raise HTTPException(400, "Enter a shop name and password.")
-    with auth_lock:
-        challenge = otps.get(body.phone)
-        if not challenge or challenge[1] <= time.monotonic() or not secrets.compare_digest(challenge[0], body.otp):
-            raise HTTPException(400, "Incorrect or expired OTP.")
-        otps.pop(body.phone)
+    if len(body.password) < 4:
+        raise HTTPException(400, "Password must be at least 4 characters.")
     try:
-        shop_id = register_shop(body.phone, name, body.password)
+        identifier = body.resolved_identifier()
+        phone, _ = normalize_login_identifier(identifier)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if body.otp is not None:
+        otp_key = phone or identifier
+        with auth_lock:
+            challenge = otps.get(otp_key)
+            if not challenge or challenge[1] <= time.monotonic() or not secrets.compare_digest(challenge[0], body.otp):
+                raise HTTPException(400, "Incorrect or expired OTP.")
+            otps.pop(otp_key)
+    try:
+        shop_id = register_shop(identifier, name, body.password)
     except sqlite3.IntegrityError:
-        raise HTTPException(409, "This phone is already registered. Use Owner Login.") from None
+        raise HTTPException(409, "This email, username, or phone is already registered. Use Owner Login.") from None
     return start_session(shop_id, name)
 
 
 @app.post("/api/auth/login")
 def login(body: LoginInput):
-    shop = authenticate_shop(body.phone, body.password)
+    try:
+        identifier = body.resolved_identifier()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    shop = authenticate_shop(identifier, body.password)
     if not shop:
-        raise HTTPException(401, "Incorrect phone or password.")
+        raise HTTPException(401, "Incorrect login credential or password.")
     return start_session(shop["id"], shop["shop_name"])
 
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
-    with auth_lock:
-        sessions.pop(request.state.token, None)
+    delete_session(request.state.token)
     return {"status": "ok"}
 
 

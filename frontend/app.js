@@ -1079,28 +1079,18 @@ function wireAuth() {
   const signup = document.getElementById("signupForm");
   if (!owner || !signup) return;
   const feedback = document.getElementById("authFeedback");
-  const toast = document.getElementById("smsToast");
-  const next = document.getElementById("signupNext");
-  let expectedOtp = "";
 
   function selectTab(register) {
     owner.hidden = register;
     signup.hidden = !register;
     signup.reset();
-    expectedOtp = "";
-    signup.phone.readOnly = false;
-    const otpStep = document.getElementById("otpStep");
-    if (otpStep) otpStep.hidden = true;
-    const pwdStep = document.getElementById("passwordStep");
-    if (pwdStep) pwdStep.hidden = true;
-    signup.otp.required = signup.shop_name.required = signup.password.required = false;
-    if (toast) toast.hidden = true;
-    if (next) next.textContent = "Send OTP";
     if (feedback) feedback.textContent = "";
     const oTab = document.getElementById("ownerTab");
     if (oTab) oTab.setAttribute("aria-pressed", String(!register));
     const sTab = document.getElementById("signupTab");
     if (sTab) sTab.setAttribute("aria-pressed", String(register));
+    if (register) signup.shop_name?.focus();
+    else owner.identifier?.focus();
   }
   const ownerTab = document.getElementById("ownerTab");
   if (ownerTab) ownerTab.onclick = () => selectTab(false);
@@ -1109,7 +1099,7 @@ function wireAuth() {
   const fillDemo = document.getElementById("fillDemo");
   if (fillDemo) {
     fillDemo.onclick = () => {
-      owner.phone.value = "9876543210";
+      owner.identifier.value = "9876543210";
       owner.password.value = "1234";
       owner.querySelector("[type=submit]")?.focus();
     };
@@ -1128,32 +1118,18 @@ function wireAuth() {
     if (button) button.disabled = true;
     if (feedback) feedback.textContent = "";
     try {
-      if (form === signup && !expectedOtp) {
-        const data = await auth("send-otp", {phone: signup.phone.value});
-        if (data.is_registered) throw new Error("This number already has a store. Use Owner Login.");
-        expectedOtp = data.otp_demo;
-        if (toast) {
-          toast.textContent = "Demo SMS · Your OTP is " + expectedOtp;
-          toast.hidden = false;
-        }
-        signup.phone.readOnly = signup.otp.required = true;
-        const otpStep = document.getElementById("otpStep");
-        if (otpStep) otpStep.hidden = false;
-        if (next) next.textContent = "Continue";
-        signup.otp.focus();
-        return;
-      }
-      const pwdStep = document.getElementById("passwordStep");
-      if (form === signup && pwdStep && pwdStep.hidden) {
-        if (signup.otp.value !== expectedOtp) throw new Error("Check the four digits in the demo SMS.");
-        pwdStep.hidden = false;
-        signup.shop_name.required = signup.password.required = true;
-        if (next) next.textContent = "Create store";
-        signup.shop_name.focus();
-        return;
-      }
       const isLogin = form === owner;
-      const data = await auth(isLogin ? "login" : "register", Object.fromEntries(new FormData(form)));
+      const payload = Object.fromEntries(new FormData(form));
+      if (!isLogin) {
+        if (!String(payload.shop_name || "").trim()) throw new Error("Enter your shop name.");
+        if (!String(payload.identifier || "").trim()) throw new Error("Enter an email, username, or 10-digit phone number.");
+        if (String(payload.password || "").length < 4) throw new Error("Password must be at least 4 characters.");
+      } else {
+        if (!String(payload.identifier || "").trim() || !String(payload.password || "")) {
+          throw new Error("Enter your email, username, or phone number and password.");
+        }
+      }
+      const data = await auth(isLogin ? "login" : "register", payload);
       clearClientState();
       setSession(data.token, data.shop_name);
       const loaded = await fetchInventory();
