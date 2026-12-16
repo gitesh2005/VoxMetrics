@@ -222,6 +222,8 @@ class FixedCommandsTests(unittest.TestCase):
         self.assertNotIn('autocomplete="one-time-code"', index_html)
         self.assertIn('autocomplete="organization"', index_html)
         self.assertIn('autocomplete="new-password"', index_html)
+        self.assertNotIn('id="fillDemo"', index_html)
+        self.assertNotIn("Fill Demo Store", index_html)
 
     def test_chat_models_and_extended_fast_path_variants(self):
         self.assertFalse(hasattr(ai, "OPENROUTER_API_KEY"))

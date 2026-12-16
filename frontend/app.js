@@ -1096,14 +1096,6 @@ function wireAuth() {
   if (ownerTab) ownerTab.onclick = () => selectTab(false);
   const signupTab = document.getElementById("signupTab");
   if (signupTab) signupTab.onclick = () => selectTab(true);
-  const fillDemo = document.getElementById("fillDemo");
-  if (fillDemo) {
-    fillDemo.onclick = () => {
-      owner.identifier.value = "9876543210";
-      owner.password.value = "1234";
-      owner.querySelector("[type=submit]")?.focus();
-    };
-  }
   async function auth(path, payload) {
     const response = await fetch("/api/auth/" + path, {method: "POST",
       headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
